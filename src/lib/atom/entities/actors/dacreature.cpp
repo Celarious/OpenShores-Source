@@ -3536,7 +3536,7 @@ void DaCreature::SetupCamera(AuMatrix4x4& tCamera, double& rNearClip, double& rF
 
 	if(!ari.IsViewTopDown() && !InDesignerNotPreview())
 	{
-		rNearClip = 4.;
+		rNearClip = 5.;
 		const double clearance = 0.1;
 		const AuPoint eye = tCamera.Translation();
 		const AuPoint forward = tCamera.ProjectVector(0, 0, -1);

@@ -1183,7 +1183,7 @@ void DaStar::CreatePlanets(HABITABILITY hab)
 			// Check for ringworld presense. Homeworlds are never ringworlds, though it is remotely possible a companion star in a
 			// homeworld system could have a ringworld; that would be fun.
 			bool ringworld = false;
-			if(hab != HABITABLE_HomeWorld && m_chHabitable < 3)
+			if(hab != HABITABLE_HomeWorld && m_chHabitable < 5)
 			{
 				// A ringworld could fit in the habitable zone if there are no secondary stars too close.
 				bool ringworldBlocked = false;
@@ -1328,7 +1328,7 @@ void DaStar::CreatePlanetsForScan(HABITABILITY hab, GALAXY galaxy)
 			// Check for ringworld presense. Homeworlds are never ringworlds, though it is remotely possible a companion star in a
 			// homeworld system could have a ringworld; that would be fun.
 			bool ringworld = false;
-			if(hab != HABITABLE_HomeWorld && m_chHabitable < 3)
+			if(hab != HABITABLE_HomeWorld && m_chHabitable < 5)
 			{
 				// A ringworld could fit in the habitable zone if there are no secondary stars too close.
 				bool ringworldBlocked = false;
