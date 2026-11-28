@@ -3307,9 +3307,6 @@ void DaCreature::SetupCamera(AuMatrix4x4& tCamera, double& rNearClip, double& rF
 		rNearClip = 1;			// For close in work.
 	else
 		rNearClip = 3;	// Clouds on ringworld sections at farthest orbit altitude just start to have Z collisions with the ground.
-	double eyeShiftClip = rNearClip;
-	if(rNearClip == 3 && IsCameraAtEyes(ari))
-		rNearClip = 0.1;
 
 	AuPose gp;
 	float headTilt;
@@ -3535,6 +3532,32 @@ void DaCreature::SetupCamera(AuMatrix4x4& tCamera, double& rNearClip, double& rF
 	{
 		// Insure parent atom is ok with camera position.
 		parent->ConstrainCamera(this, tCamera);
+	}
+
+	if(!ari.IsViewTopDown() && !InDesignerNotPreview())
+	{
+		rNearClip = 4.;
+		const double clearance = 0.1;
+		const AuPoint eye = tCamera.Translation();
+		const AuPoint forward = tCamera.ProjectVector(0, 0, -1);
+		const double aspect = ari.glw ? AuGLEffects::WindowAspectRatio(ari.glw->rect()) : 1.;
+		const double fovy = AuGLEffects::WindowFieldOfViewY(aspect, g_Au.FieldOfViewY());
+		const double edgeSlope = tan(fovy / 2.) / aspect;
+		for(double slope : {0., -edgeSlope, edgeSlope})
+		{
+			const double depth = rNearClip + clearance;
+			const AuPoint end = tCamera.Project(slope * depth, 0, -depth);
+			AuPoint hit;
+			unsigned int part = 0;
+			bool shield = false;
+			if(DaAtom::SightTarget(hit, part, shield, eye, end) && !shield)
+			{
+				// The clip plane uses forward depth even for an angled ray.
+				rNearClip = qBound(0.1, (hit - eye).Dot(forward) - clearance, rNearClip);
+				if(rNearClip == 0.1)
+					break;
+			}
+		}
 	}
 }
 
