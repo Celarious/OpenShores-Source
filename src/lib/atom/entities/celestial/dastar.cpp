@@ -6051,7 +6051,7 @@ bool DaStar::CouldHaveRingworld(quint32 systemGenSeed, const DaAtomList& starsIn
 	// Note that the planet may not be habitable even though it is in the habitable zone.
 	// Check for ringworld presense. Homeworlds are never ringworlds, though it is remotely possible a companion star in a
 	// homeworld system could have a ringworld; that would be fun.
-	if(m_chHabitable >= 3)
+	if(m_chHabitable >= 5)
 		return false;	// Habitable orbit is too large.
 
 	// The habitable zone is 0 through 3. A ringworld could fit here if there are no secondary stars too close.
