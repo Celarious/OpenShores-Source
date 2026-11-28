@@ -209,7 +209,7 @@ flat out float							vertPaveType;			// Pavement type must not be interpolated.
 
 void main()
 {
-	gl_Position = p * mv * vec4(position.xyz,1);				// Calculate position using projection and model view matrices.
+	gl_Position = p * (mv * vec4(position.xyz,1));				// Calculate position using projection and model view matrices.
 
 	vertTexCoordAltVeg = texCoordAltVeg;						// Pass unmodified texture coordinate to the fragment shader.
 

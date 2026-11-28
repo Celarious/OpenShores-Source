@@ -233,7 +233,7 @@ void main()
 #endif
 	lightColor = computeLighting(light, 100., position, vertUp);
 
-	gl_Position = p * mv * vec4(position,1);	// Calculate homogeneous vertex position using projection and model view matrices.
+	gl_Position = p * (mv * vec4(position,1));	// Calculate homogeneous vertex position using projection and model view matrices.
 
 	vertTexCoordFog.xy = texCoord + texOffset;					// Offset texture coordinate for the fragment shader.
 	vertTexCoord2 = texCoord/5 + texOffset;						// Lower frequency sample.
