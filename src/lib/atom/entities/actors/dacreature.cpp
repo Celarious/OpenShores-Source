@@ -3299,7 +3299,7 @@ void DaCreature::SetupCamera(AuMatrix4x4& tCamera, double& rNearClip, double& rF
 
 	// If near clip is too small, distant objects merge too much. Too large and the canopy braces of the space
 	// space fighter get clipped too much.
-	if(dynamic_cast<const DaVehicle*>(parent))
+	if(vehicle)
 		rNearClip = 2;	// Keeps from clipping too much of the canopy.
 	else if(IsProne())
 		rNearClip = 1;
@@ -3533,6 +3533,9 @@ void DaCreature::SetupCamera(AuMatrix4x4& tCamera, double& rNearClip, double& rF
 		// Insure parent atom is ok with camera position.
 		parent->ConstrainCamera(this, tCamera);
 	}
+
+	if(vehicle && ari.IsViewFirstPerson())
+		return; // Keep the 2 ft near clip inside the vehicle.
 
 	if(!ari.IsViewTopDown() && !InDesignerNotPreview())
 	{
