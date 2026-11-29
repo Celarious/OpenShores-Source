@@ -214,6 +214,10 @@ public:
 
 	bool IsInLegacyCity() const { return m_Environment & EB_LegacyCity; }
 	const AuId& LegacyCityId() const { return m_LegacyCityId; }
+	bool IsAtLegacyFlag(const AuId& city) const
+	{
+		return !city.IsNull() && m_LegacyCityId == city && (m_InIndustry == IID_TownSquare || m_InIndustry == IID_BaseFlag);
+	}
 	quint32 LegacyDevelopmentId() const { return m_LegacyDevelopmentId; }
 	quint8 LegacyRoomType() const { return m_LegacyRoomType; }
 

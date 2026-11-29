@@ -44,6 +44,19 @@ static AuId 							s_PathTrace(1);
 
 namespace
 {
+bool HoldingLegacyFlag(const DaSentient& actor)
+{
+	if(!g_Au.IsLegacyGeneration() || !actor.IsNpcTroop() || actor.PrimaryOrder() != ORDER_BattleStation)
+		return false;
+	const auto* troop = dynamic_cast<const DaNpc*>(&actor);
+	if(!troop || !dynamic_cast<const DaWorldLL*>(troop->Parent())) return false;
+	const AuId city = troop->GarrisonBd();
+	const auto* query = troop->LockEnvironmentQuery();
+	const bool atFlag = query->IsAtLegacyFlag(city);
+	troop->UnlockEnvironmentQuery();
+	return atFlag;
+}
+
 bool PreboardingGroundCity(DaVessel& ship, QString& name)
 {
 	if(!ship.IsOnGround()) return false;
@@ -10551,25 +10564,41 @@ void DaSentient::DoAttackTarget()
 		return;
 	}
 
-	const DaAtom* legacyObstacle = LegacyAttackObstacle(*target);
+	const bool holdPost = HoldingLegacyFlag(*this);
+	const DaAtom* legacyObstacle = holdPost ? nullptr : LegacyAttackObstacle(*target);
 	if(legacyObstacle && legacyObstacle->AtomType() == ATOM_LegacyCity)
 	{
-		// Ignore targets hidden by city geometry until building pursuit can route around it.
+		// Pursuing troops cannot route around city geometry yet.
 		StayIdle();
 		RequestOrder();
 		return;
 	}
 	const bool legacyObstructed = legacyObstacle != nullptr;
 	float moveWithinRange = legacyObstructed ? 0 : MOVE_NEAR;
-	if(!legacyObstructed && elapsed < 2000+Rank()*500)
+	AuPoint sightedLoc;
+	unsigned int sightedPart = 0;
+	bool sightedShield = false;
+	if(holdPost || (!legacyObstructed && elapsed < 2000+Rank()*500))
 	{
-		// I have attacked a target within the past few seconds. Can I stay at this range?
-		// What is the range of my weapon?
 		AuDNABase::WEAPONLOC wLoc;
 		AuCombatWeapon weapon(WM_Not);	// CID_Invalid if wpn is part of my body
 		int ammoCur, ammoFull;
 		BestWeaponAtRange(0, wLoc, weapon, ammoCur, ammoFull);
-		if(Id().GetID()&1)
+		if(holdPost)
+		{
+			const AuPoint targetLoc = EnvTransform().UnProject(target->EnvTransform().Project(target->TargetLocation()));
+			const AuPoint eye = CameraOffset();
+			const AuPoint aim = targetLoc - eye;
+			MoveInDirection(aim, aim.PolarIncline(), AuPose::Stand);
+			// The same sight check verifies cover and supplies the impact point for the shot.
+			if(aim.Length() > weapon.m_Range ||
+					DaAtom::SightTarget(sightedLoc, sightedPart, sightedShield, eye, targetLoc) != target)
+			{
+				RequestOrder();
+				return;
+			}
+		}
+		else if(Id().GetID()&1)
 		{
 			// 50% of citizens will move just within range of their weapon.
 			moveWithinRange = weapon.m_Range;
@@ -10590,10 +10619,10 @@ void DaSentient::DoAttackTarget()
 				//<< "moveWithinRange" << moveWithinRange;
 	}
 
-	// Move closer to the designated target.
+	// A flag guard has already sighted its target from its post.
 	//qDebug("%s moving within %g", (const char*)Name().toAscii(), moveWithinRange);
 	DaAtom* orderTarget = 0;
-	int result = MoveToOrderLoc(moveWithinRange, true, orderTarget);
+	const int result = holdPost ? 1 : MoveToOrderLoc(moveWithinRange, true, orderTarget);
 	if(result == 2)
 	{
 		// There is no path to the order target.
@@ -10625,10 +10654,7 @@ void DaSentient::DoAttackTarget()
 		// I am moving or facing toward my target.
 		// I am ready to shoot so enough time has passed since my last attack.
 		bool didAttack = false;
-		AuPoint sightedLoc;
-		unsigned int sightedPart = 0;
-		bool sightedShield = false;
-		DaAtom* sightedTarget = SightTargetInSight(sightedLoc, sightedPart, sightedShield);
+		DaAtom* sightedTarget = holdPost ? target : SightTargetInSight(sightedLoc, sightedPart, sightedShield);
 		if(sightedTarget && !sightedTarget->IsNoncombatant())
 		{
 			// There is a target in my line-of-sight.
@@ -10740,6 +10766,8 @@ void DaSentient::DoAttackTarget()
 				AuCombatWeapon weapon(WM_Not);	// CID_Invalid if wpn is part of my body
 				int ammoCur, ammoFull;
 				bool useSpecWpn = BestWeaponAtRange(targetRange, wLoc, weapon, ammoCur, ammoFull);
+				if(holdPost && (sightedLoc - CameraOffset()).Length() > weapon.m_Range)
+					return;
 
 				AuGearPos gearPos(CurrentItemPos());
 				INVENTORYSUB useSub = IPS_Item;
@@ -10788,7 +10816,7 @@ void DaSentient::DoAttackTarget()
 						//qDebug() << "target out of range";
 					}
 				}
-				else if(!(Id().GetID()&1) && (Id().GetID()&2) &&
+				else if(!holdPost && !(Id().GetID()&1) && (Id().GetID()&2) &&
 						!weapon.IsOptimumRange(targetRange))
 				{
 					// The Id() masks match those used above to determine the moveWithinRange value.
@@ -12281,6 +12309,7 @@ void DaSentient::LookAtSubatoms(const DaAtom* parent, const DaAtom* commonParent
 		DaAtom*& comradeAtom, AuPoint& comradeDir, float& comradeRange,
 		DaAtom*& fallenAtom, AuPoint& fallenDir, float& fallenRange) const
 {
+	const bool holdPost = HoldingLegacyFlag(*this);
 	DaAtomList subs;
 	parent->ListNormalSubatoms(subs);
 	for(DaAtomList::const_iterator it = subs.cbegin(); it != subs.cend(); it++)
@@ -12499,7 +12528,7 @@ void DaSentient::LookAtSubatoms(const DaAtom* parent, const DaAtom* commonParent
 			}
 
 			// The atom might be a threat.
-			if(isThreat)
+			if(isThreat && (!holdPost || sightDist <= weaponRange))
 			{
 				if(threatRange == 0 || sightDist < threatRange)
 				{
@@ -12613,7 +12642,8 @@ void DaSentient::LookAtSubatoms(const DaAtom* parent, const DaAtom* commonParent
 				const bool hiddenByBuilding = LegacyBuildingBlocksAttack(*vehicle);
 
 				// Is the vehicle a threat.
-				if(!hiddenByBuilding && vehicle->EmpireId() != EmpireId() && vehicle->IsOccupied())
+				if(!hiddenByBuilding && (!holdPost || sightDist <= weaponRange)
+					&& vehicle->EmpireId() != EmpireId() && vehicle->IsOccupied())
 				{
 					// An occupied vehicle of a different empire. Is the vehicle a threat?
 					POLITICAL_STANCE stance = PoliticalStanceMakeContact(vehicle);
@@ -23502,7 +23532,9 @@ void DaSentient::DoAttackTarget(DaAtom* targetAtom, const AuPoint& sightedLoc, b
 	if(weapon.m_CID < CID_Invalid)
 	{
 		// I am attacking with a physical part of my body.
-		if(IsUnderGround())
+		if(HoldingLegacyFlag(*this))
+			posechanged = PoseAttackStanding();
+		else if(IsUnderGround())
 			posechanged = PoseAttackUnderGround();
 		else if(IsCGSubmerged() && InDeepEnoughLiquidToSwim())
 			posechanged = PoseAttackUnderWater();
