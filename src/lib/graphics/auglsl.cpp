@@ -1192,10 +1192,12 @@ void AuGLSL::DestroyPrograms(bool deleteGLPrograms)
 {
 	if(deleteGLPrograms)
 	{
-		if(m_PlantInstanceTexture) m_GLf->glDeleteTextures(1, &m_PlantInstanceTexture);
-		if(m_PlantInstanceBuffer) m_GLf->glDeleteBuffers(1, &m_PlantInstanceBuffer);
-		m_PlantInstanceTexture = 0;
-		m_PlantInstanceBuffer = 0;
+		if(m_SnowflakeVAO.VAO()) m_SnowflakeVAO.DeleteGL();
+		if(m_RainVAO.VAO()) m_RainVAO.DeleteGL();
+		if(m_InstanceTexture) m_GLf->glDeleteTextures(1, &m_InstanceTexture);
+		if(m_InstanceBuffer) m_GLf->glDeleteBuffers(1, &m_InstanceBuffer);
+		m_InstanceTexture = 0;
+		m_InstanceBuffer = 0;
 
 		m_Animal->DeleteProgram();
 		m_AnimalFog->DeleteProgram();
@@ -1629,10 +1631,10 @@ void AuGLSL::Initialize(AuOpenGLFunctions& GLf, unsigned int maxLights)
 	// The source code is compressed so it is not easily visible in the final executable to the idly curious.
 	Hashpack::ReadFiles(":glsl.har", s_GLSLProgramSrc);
 	LoadLegacySurfaceShaders();
-	const QDir plantShaders(QStringLiteral(":/plant-shaders"));
-	for(const QString& name : plantShaders.entryList(QDir::Files))
+	const QDir instanceShaders(QStringLiteral(":/instance-shaders"));
+	for(const QString& name : instanceShaders.entryList(QDir::Files))
 	{
-		QFile source(plantShaders.filePath(name));
+		QFile source(instanceShaders.filePath(name));
 		if(source.open(QIODevice::ReadOnly)) s_GLSLProgramSrc.insert(name, qCompress(source.readAll()));
 	}
 	if(s_DebugGLSL)
@@ -6734,7 +6736,7 @@ void AuGLSLPlantProgram::InitPlantInstances()
 	m_InstanceBase = GetUniformLoc("instanceBase");
 	m_Forces = GetUniformLoc("vForces[0]");
 	m_GLf->glUniform1i(GetUniformLoc("tex"), 0);
-	m_GLf->glUniform1i(GetUniformLoc("instances"), InstanceUnit);
+	m_GLf->glUniform1i(GetUniformLoc("instances"), AuGLSL::InstanceUnit);
 	SetInstanceBase(-1);
 }
 
@@ -6753,19 +6755,24 @@ void AuGLSLPlantProgram::SetForceVectors(const AuPoint* forces) const
 void AuGLSL::UploadPlantInstances(const AuGLPlantInstance* data, int count)
 {
 	Q_ASSERT(count > 0 && count <= m_MaxPlantInstances);
-	const bool create = !m_PlantInstanceBuffer;
+	UploadInstanceData(data, GLsizeiptr(count) * sizeof(*data));
+}
+
+void AuGLSL::UploadInstanceData(const void* data, GLsizeiptr bytes)
+{
+	const bool create = !m_InstanceBuffer;
 	if(create)
 	{
-		m_GLf->glGenBuffers(1, &m_PlantInstanceBuffer);
-		m_GLf->glGenTextures(1, &m_PlantInstanceTexture);
+		m_GLf->glGenBuffers(1, &m_InstanceBuffer);
+		m_GLf->glGenTextures(1, &m_InstanceTexture);
 	}
-	m_GLf->glBindBuffer(GL_TEXTURE_BUFFER, m_PlantInstanceBuffer);
-	m_GLf->glBufferData(GL_TEXTURE_BUFFER, GLsizeiptr(count) * sizeof(*data), data, GL_STREAM_DRAW);
+	m_GLf->glBindBuffer(GL_TEXTURE_BUFFER, m_InstanceBuffer);
+	m_GLf->glBufferData(GL_TEXTURE_BUFFER, bytes, data, GL_STREAM_DRAW);
 	m_GLf->glBindBuffer(GL_TEXTURE_BUFFER, 0);
-	m_GLf->glActiveTexture(GL_TEXTURE0 + AuGLSLPlantProgram::InstanceUnit);
-	m_GLf->glBindTexture(GL_TEXTURE_BUFFER, m_PlantInstanceTexture);
+	m_GLf->glActiveTexture(GL_TEXTURE0 + InstanceUnit);
+	m_GLf->glBindTexture(GL_TEXTURE_BUFFER, m_InstanceTexture);
 	if(create)
-		m_GLf->glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA32F, m_PlantInstanceBuffer);
+		m_GLf->glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA32F, m_InstanceBuffer);
 	m_GLf->glActiveTexture(GL_TEXTURE0);
 }
 
@@ -8543,6 +8550,49 @@ void AuGLSLRainRingworld::Build(AuOpenGLFunctions& GLf, const AuGLSLProgramOpt& 
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
+// The texture buffer holds one RGBA32F texel per visible snowflake.
+static_assert(sizeof(QVector4D) == 4 * sizeof(GLfloat), "Weather position layout");
+
+void AuGLSL::DrawSnowflakes(const QVector<QVector4D>& positions)
+{
+	if(positions.isEmpty()) return;
+	if(!m_SnowflakeVAO.VAO())
+	{
+		static const GLfloat corners[] = { -.5f,-.5f, -.5f,.5f, .5f,.5f, .5f,.5f, .5f,-.5f, -.5f,-.5f };
+		static const GLfloat uv[] = { 0,0, 0,1, 1,1, 1,1, 1,0, 0,0 };
+		m_SnowflakeVAO.CreateGL(*m_GLf, 6, 2);
+		m_SnowflakeVAO.SelectGL();
+		m_GLf->glBindBuffer(GL_ARRAY_BUFFER, m_SnowflakeVAO.Buffer(0));
+		m_GLf->glBufferData(GL_ARRAY_BUFFER, sizeof(corners), corners, GL_STATIC_DRAW);
+		m_GLf->glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, 0);
+		m_GLf->glBindBuffer(GL_ARRAY_BUFFER, m_SnowflakeVAO.Buffer(1));
+		m_GLf->glBufferData(GL_ARRAY_BUFFER, sizeof(uv), uv, GL_STATIC_DRAW);
+		m_GLf->glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 0, 0);
+		m_GLf->glBindBuffer(GL_ARRAY_BUFFER, 0);
+	}
+	else m_SnowflakeVAO.SelectGL();
+
+	// Weather is capped at 25,000 particles, within GL 3.2's 65,536 texel minimum.
+	UploadInstanceData(positions.constData(), GLsizeiptr(positions.size()) * sizeof(QVector4D));
+	m_SnowflakeVAO.DrawGLInstanced(positions.size());
+	m_SnowflakeVAO.DeselectGL();
+}
+
+void AuGLSL::DrawRainStreaks(const QVector<QVector4D>& endpoints)
+{
+	if(endpoints.isEmpty()) return;
+	const bool create = !m_RainVAO.VAO();
+	if(create) m_RainVAO.CreateGL(*m_GLf, endpoints.size(), 1);
+	m_RainVAO.SelectGL();
+	m_GLf->glBindBuffer(GL_ARRAY_BUFFER, m_RainVAO.Buffer(0));
+	if(create) m_GLf->glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, 0);
+	m_GLf->glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(endpoints.size()) * sizeof(QVector4D), endpoints.constData(), GL_STREAM_DRAW);
+	m_GLf->glBindBuffer(GL_ARRAY_BUFFER, 0);
+	m_RainVAO.SetVertexCount(endpoints.size());
+	m_RainVAO.DrawGL(GL_LINES);
+	m_RainVAO.DeselectGL();
+}
+
 void AuGLSLSnow::Build(AuOpenGLFunctions& GLf, const AuGLSLProgramOpt& opt)
 {
 	AuGLSLProgram::Build(GLf, opt);
@@ -8600,7 +8650,7 @@ void AuGLSLSnow::Build(AuOpenGLFunctions& GLf, const AuGLSLProgramOpt& opt)
 	m_fogColor = GetUniformLoc("fogColor");
 	m_fogDensity = GetUniformLoc("fogDensity");
 	m_mv = GetUniformLoc("mv");
-	m_offset = GetUniformLoc("offset");
+	m_GLf->glUniform1i(GetUniformLoc("flakePositions"), AuGLSL::InstanceUnit);
 	m_p = GetUniformLoc("p");
 	m_size = GetUniformLoc("size");
 	m_tex = GetUniformLoc("tex");
@@ -8699,7 +8749,7 @@ void AuGLSLSnowRingworld::Build(AuOpenGLFunctions& GLf, const AuGLSLProgramOpt& 
 	m_fogColor = GetUniformLoc("fogColor");
 	m_fogDensity = GetUniformLoc("fogDensity");
 	m_mv = GetUniformLoc("mv");
-	m_offset = GetUniformLoc("offset");
+	m_GLf->glUniform1i(GetUniformLoc("flakePositions"), AuGLSL::InstanceUnit);
 	m_p = GetUniformLoc("p");
 	m_size = GetUniformLoc("size");
 	m_tex = GetUniformLoc("tex");

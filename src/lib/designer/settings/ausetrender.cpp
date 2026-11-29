@@ -1003,6 +1003,7 @@ AuSetRender::AuSetRender(bool glContextOk, QWidget *parent) : QWidget(parent)
 	QGroupBox* pixelShaderBox = new QGroupBox(tr("Pixel shader settings"), this);
 	pixelShaderBox->setObjectName("sceneSliderBox");
 	pixelShaderBox->setStyleSheet(sliderBox->styleSheet());
+	pixelShaderBox->setEnabled(g_Au.PerPixelLighting());
 	pixelShaderBox->setLayout(sliderlayPixelShaders);
 
 	int sliderPadding = 4; // Set padding value here in px

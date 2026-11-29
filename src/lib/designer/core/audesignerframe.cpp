@@ -5014,8 +5014,8 @@ void AuDesignerFrame::CreateDesignerMenu()
 				QKeySequence::HelpContents);
 		m_Designer_Wiki->setIcon(QIcon(":data/SoHDesignerIcon.png"));
 
-		m_Designer_Videos = helpMenu->addAction(tr("Online &Videos..."), this, SLOT(ShowVideos()));
-		m_Designer_Videos->setIcon(QIcon(":data/FilmReel64.png"));
+		/* m_Designer_Videos = helpMenu->addAction(tr("Online &Videos..."), this, SLOT(ShowVideos()));
+		m_Designer_Videos->setIcon(QIcon(":data/FilmReel64.png")); */
 
 		helpMenu->addSeparator();
 

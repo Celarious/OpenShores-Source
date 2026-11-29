@@ -1345,13 +1345,18 @@ bool AuViewButton::IsHidden(SCENE_CONTEXT sceneContext, bool hasEmpire, bool inc
 	{
 	case VB_Invalid:
 	case VB_UNUSED1:
-	case VB_UNUSED3:	// Old city construction.
 	case VB_UNUSED4:
 	case VB_UNUSED5:
 	case VB_UNUSED6:
 	case VB_UNUSED7:
 	case VB_UNUSED8:
+	case VB_Videos:
 	case VB_COUNT:
+	case VB_About:
+	case VB_Forum:
+	case VB_Wiki:
+	case VB_WarDimensionStandings:
+	case VB_Avatars:
 		// These buttons are never visible.
 		return true;
 
@@ -1362,13 +1367,8 @@ bool AuViewButton::IsHidden(SCENE_CONTEXT sceneContext, bool hasEmpire, bool inc
 	case VB_FullScreen:
 	case VB_Exit:
 	case VB_Settings:
-	case VB_About:
-	case VB_Forum:
-	case VB_Wiki:
-	case VB_Videos:
-	case VB_WarDimensionStandings:
-	case VB_Avatars:
 	case VB_HazeronHome:
+	case VB_UNUSED3:	// Old city construction.
 		// These buttons are always visible.
 		break;
 

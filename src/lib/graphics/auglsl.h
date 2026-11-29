@@ -15,6 +15,7 @@
 #include "auviewfrustum.h"
 #include <QMap>
 #include <QVector>
+#include <QVector4D>
 
 #define MAX_POINT_LIGHTS 80				// Max point/spot light sources supported by this code. Shaders can be configured for less.
 										// On Romulus, 93 caused a shader compile error; 92 was ok. 80 allows for a margin.
@@ -238,6 +239,8 @@ public:
 			m_BufferCount = 0;
 		}
 	}
+
+	void SetVertexCount(GLuint vertices) { m_Vertices = vertices; }
 
 	inline GLuint Buffer(GLuint bufferIndex) const
 	{
@@ -6216,8 +6219,6 @@ protected:
 	void InitPlantInstances();
 
 public:
-	enum { InstanceUnit = 1 };
-
 	// A negative base selects the individual plant uniforms used by potted plants and rocks.
 	void SetInstanceBase(int base) const { m_GLf->glUniform1i(m_InstanceBase, base); }
 	void SetTexture(GLuint texture) const
@@ -9408,7 +9409,6 @@ private:
 	GLint								m_fogDensity;			// Location of 'fogDensity' uniform variable.
 	GLint								m_mv;					// Location of 'mv' uniform variable.
 	GLint								m_OldTexture0;			// Previous texture binding for restore upon deselect.
-	GLint								m_offset;				// Location of 'offset' uniform variable.
 	GLint								m_p;					// Location of 'p' uniform variable.
 	GLint								m_size;					// Location of 'size' uniform variable.
 	GLint								m_tex;					// Location of 'tex' uniform variable.
@@ -9443,7 +9443,6 @@ public:
 		m_fogDensity = -1;
 		m_mv = -1;
 		m_OldTexture0 = 0;
-		m_offset = -1;
 		m_p = -1;
 		m_ProjectionValid = false;
 		m_size = -1;
@@ -9496,13 +9495,6 @@ public:
 	inline void SetAmbientLight(float ambientR, float ambientG, float ambientB) const
 	{
 		m_GLf->glUniform3f(m_ambient, ambientR, ambientG, ambientB);
-	}
-
-	// Offset position for snow flake sprite. This is the center of the snow flake in object space.
-	// This location is in object space.
-	inline void SetFlakePosition(float x, float y, float z)
-	{
-		m_GLf->glUniform3f(m_offset, x, y, z);
 	}
 
 	// 'density' is fog density for GL_EXP fog computation.
@@ -9616,7 +9608,6 @@ private:
 	GLint								m_fogDensity;			// Location of 'fogDensity' uniform variable.
 	GLint								m_mv;					// Location of 'mv' uniform variable.
 	GLint								m_OldTexture0;			// Previous texture binding for restore upon deselect.
-	GLint								m_offset;				// Location of 'offset' uniform variable.
 	GLint								m_p;					// Location of 'p' uniform variable.
 	GLint								m_size;					// Location of 'size' uniform variable.
 	GLint								m_tex;					// Location of 'tex' uniform variable.
@@ -9653,7 +9644,6 @@ public:
 		m_fogDensity = -1;
 		m_mv = -1;
 		m_OldTexture0 = 0;
-		m_offset = -1;
 		m_p = -1;
 		m_ProjectionValid = false;
 		m_size = -1;
@@ -9708,13 +9698,6 @@ public:
 	inline void SetAmbientLight(float ambientR, float ambientG, float ambientB) const
 	{
 		m_GLf->glUniform3f(m_ambient, ambientR, ambientG, ambientB);
-	}
-
-	// Offset position for snow flake sprite. This is the center of the snow flake in object space.
-	// This location is in object space.
-	inline void SetFlakePosition(float x, float y, float z)
-	{
-		m_GLf->glUniform3f(m_offset, x, y, z);
 	}
 
 	// 'density' is fog density for GL_EXP fog computation.
@@ -23164,8 +23147,11 @@ private:
 	AuOpenGLFunctions*					m_GLf;
 	unsigned int						m_MaxLights;
 	unsigned int						m_VariantSerial;
-	GLuint m_PlantInstanceBuffer = 0;
-	GLuint m_PlantInstanceTexture = 0;
+	AuGLVAO m_SnowflakeVAO;
+	AuGLVAO m_RainVAO;
+	void UploadInstanceData(const void* data, GLsizeiptr bytes);
+	GLuint m_InstanceBuffer = 0;
+	GLuint m_InstanceTexture = 0;
 	int m_MaxPlantInstances = 0;
 	float								m_ShadowBodies[4*MAX_SHADOW_BODIES];
 	int									m_ShadowBodyCount;
@@ -23653,6 +23639,9 @@ public:
 		return *m_Flora;
 	}
 
+	enum { InstanceUnit = 1 };
+	void DrawSnowflakes(const QVector<QVector4D>& positions);
+	void DrawRainStreaks(const QVector<QVector4D>& endpoints);
 	int MaxPlantInstances() const { return m_MaxPlantInstances; }
 	void UploadPlantInstances(const AuGLPlantInstance* data, int count);
 

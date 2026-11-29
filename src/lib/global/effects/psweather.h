@@ -9,10 +9,10 @@
 
 #include "auParticleSystem.h"
 #include <aumatrix4x4.h>
+#include <QVector>
+#include <QVector4D>
 
 class AuGLEffects;
-class AuGLVAO;
-class GLFunctions;
 
 class AUGLOBAL_DLL PsWeather : public AuParticleSystem
 {
@@ -49,9 +49,8 @@ public:
 	virtual void InitParticle(auParticle* pParticle);
 	virtual void Render(const AuMatrix4x4& projection, const AuMatrix4x4& model, AuGLEffects& re, float scale=1.f);
 
-	void CreateSnowFlakeVAO(AuGLEffects& GLf, AuGLVAO& vao);
-
 private:
+	QVector<QVector4D> m_VisiblePositions;
 	AuMatrix4x4	m_tFix;		// The projection matrix for updating particle due to viewer movement and rotation.
 	AuMatrix4x4	m_tNew;		// Used to project the position of nu particles. Useful for moving them out ahead when the viewer is moving fast.
 	AuPoint		m_vWind;	// Wind vector relative to the viewer in feet per second.

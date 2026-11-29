@@ -4,7 +4,9 @@
 	<file>shaders/Atmosphere.v.glsl</file>
 	<file>shaders/Atmosphere.f.glsl</file>
 </qresource>
-<qresource prefix="/plant-shaders">
+<qresource prefix="/instance-shaders">
+	<file alias="Snow.v.glsl">shaders/Snow.v.glsl</file>
+	<file alias="SnowRingworld.v.glsl">shaders/SnowRingworld.v.glsl</file>
 	<file alias="H_FloraVertex.glsl">shaders/H_FloraVertex.glsl</file>
 	<file alias="FloraDepth.v.glsl">shaders/FloraDepth.v.glsl</file>
 	<file alias="Flora.v.glsl">shaders/Flora.v.glsl</file>
