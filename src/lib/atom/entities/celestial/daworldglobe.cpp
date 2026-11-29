@@ -3105,6 +3105,8 @@ void DaWorldGlobe::RenderAtmosphere(const AuMatrix4x4& projection, const AuMatri
 				float liftMax = (m_Wx.LayerAltitude(*this, AuWeather::MiddleClouds) -
 					m_Wx.LayerAltitude(*this, AuWeather::LowClouds)) * .5f;
 				re.glDepthFunc(GL_LEQUAL);
+				re.glEnable(GL_POLYGON_OFFSET_FILL);
+				re.glPolygonOffset(0.f, -2.f);
 				re.glDisable(GL_CULL_FACE);
 				{
 					float layerAlt = SeaLevelAltitude() + m_Wx.LayerAltitude(*this, AuWeather::LowClouds);
@@ -3157,6 +3159,7 @@ void DaWorldGlobe::RenderAtmosphere(const AuMatrix4x4& projection, const AuMatri
 					}
 				}
 				re.glEnable(GL_CULL_FACE);
+				re.glDisable(GL_POLYGON_OFFSET_FILL);
 				re.glDepthFunc(GL_LESS);
 
 				re.GLSL().CloudShader().Deselect();
