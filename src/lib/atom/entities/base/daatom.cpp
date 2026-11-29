@@ -4502,7 +4502,8 @@ void DaAtom::ApplyLegacyMovementContact(DaAtom* hit, const AuPoint& hitLoc, cons
 // occurred. It is simply the reflected movement vector when the hit occurred.
 AuPoint DaAtom::MovementBlocked(DaAtom* hit, const AuPoint& hitLoc, const AuPoint& hitNormal, bool hitShield)
 {
-	if(Vector().IsFuzzyZero())
+	const AuPoint velocity = Vector();
+	if(velocity.IsFuzzyZero())
 		return AuPoint(0,0);
 	if(hitNormal.IsFuzzyZero())
 	{
@@ -4512,22 +4513,29 @@ AuPoint DaAtom::MovementBlocked(DaAtom* hit, const AuPoint& hitLoc, const AuPoin
 	AuPoint hitN = hitNormal;
 	hitN.Unit();
 
-	// Calculate unit vector in my direction of movement.
-	AuPoint bounceVec(Vector());		// My undampened reflected movement vector.
-	double speed = bounceVec.Length();
-	AuPoint vec = bounceVec / speed;
-
-	// Determine reflection axis.
-	AuPoint axis = vec.Cross(hitN);
-	axis.Unit();
-
-	// Determine angle of incidence.
-	double ai = vec.AngleTo(hitN);
-
-	// Calculate angle of reflection.
-	double af = ai * 2 - PI;
+	AuPoint impactVelocity = velocity;
+	AuPoint tangent;
+	// The building sweep reports the city. The world's final path check
+	// can report the same wall as a parent hit.
+	const bool buildingContact = g_Au.IsLegacyGeneration() && dynamic_cast<DaCreature*>(this)
+		&& (dynamic_cast<DaLegacyCity*>(hit) || (hit == Parent() && dynamic_cast<DaWorldLL*>(hit)));
+	double speed;
 	AuMatrix4x4 t;
-	t.RotateAxis(af, axis);
+	if(buildingContact)
+	{
+		speed = -velocity.Dot(hitN);
+		if(speed <= 0) return velocity;
+		impactVelocity = hitN * -speed;
+		tangent = velocity - impactVelocity;
+	}
+	else
+	{
+		speed = velocity.Length();
+		AuPoint vec = velocity / speed;
+		AuPoint axis = vec.Cross(hitN);
+		axis.Unit();
+		t.RotateAxis(vec.AngleTo(hitN) * 2 - PI, axis);
+	}
 
 	// The only time hit is a world is when we have hit a building.
 	QString hitName = hit->Name();
@@ -4546,7 +4554,7 @@ AuPoint DaAtom::MovementBlocked(DaAtom* hit, const AuPoint& hitLoc, const AuPoin
 
 	// Calculate movement vectors relative to our common parent atom.
 	// 'hit' atom vector only applies when I'm not subordinate to it.
-	AuPoint myVec = myM.ProjectVector(Vector());
+	AuPoint myVec = myM.ProjectVector(impactVelocity);
 	AuPoint hitVec;
 	if(Parent() != hit)
 		hitVec = hitM.ProjectVector(hit->Vector());
@@ -4565,11 +4573,11 @@ AuPoint DaAtom::MovementBlocked(DaAtom* hit, const AuPoint& hitLoc, const AuPoin
 
 	// Bounce the vector off the hit atom.
 	myVec = myM.UnProjectVector(resultVector);
-	bounceVec = t.Project(myVec);
+	const AuPoint bounceVec = buildingContact ? tangent - hitN * myVec.Dot(hitN) : t.Project(myVec);
 	SetVector(bounceVec);
 	SetModified();
 
-	// No collision damage when speeds are less than 10 meters per second.
+	// For a creature hitting a Legacy wall, only the closing speed enters the impact.
 	if(speed < 15*FeetPerMeter() && hitVec.Length() < 15*FeetPerMeter())
 		return bounceVec;
 
