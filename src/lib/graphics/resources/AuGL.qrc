@@ -1,6 +1,8 @@
 <!DOCTYPE RCC><RCC version="1.0">
 <qresource>
 	<file>glsl.har</file>
+	<file>shaders/Atmosphere.v.glsl</file>
+	<file>shaders/Atmosphere.f.glsl</file>
 </qresource>
 <qresource prefix="/plant-shaders">
 	<file alias="H_FloraVertex.glsl">shaders/H_FloraVertex.glsl</file>

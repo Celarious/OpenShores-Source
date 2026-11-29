@@ -316,7 +316,8 @@ public:
 	void RenderNeutronStar(const AuMatrix4x4& projection, const AuMatrix4x4& model, AuGLEffects& re);
 
 	// 'brightness' is 0 to 1, used when dimmed due to stargate.
-	void RenderSun(const AuMatrix4x4& projection, const AuMatrix4x4& model, AuGLEffects& re, float brightness);
+	void RenderSun(const AuMatrix4x4& projection, const AuMatrix4x4& model, AuGLEffects& re, float brightness,
+			bool drawOuterHalo = false);
 
 	quint8 ResourceQuality(COMMODITYID cid) const;
 

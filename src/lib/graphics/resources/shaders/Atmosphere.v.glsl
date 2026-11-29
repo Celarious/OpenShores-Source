@@ -106,12 +106,35 @@ in vec3									position;				// Incoming vertex location.
 
 out vec4								vertColor;				// Outgoing vertex color.
 
+uniform vec4 scatterEye; // Camera position in globe space and local air density.
+out vec3 viewRay;
+flat out mat3 sunDirections;
+flat out mat3 scatterColors;
+
+void scatteringSource(SunLight sun, out vec3 direction, out vec3 color)
+{
+	direction = vec3(0);
+	color = vec3(0);
+	if(!sun.enabled || scatterEye.w <= 0.0) return;
+	vec3 toSun = sun.position - scatterEye.xyz;
+	float distanceSquared = max(dot(toSun, toSun), 1.0);
+	direction = toSun * inversesqrt(distanceSquared);
+	float altitude = dot(normalize(scatterEye.xyz), direction);
+	float daylight = smoothstep(-0.035, 0.035, altitude);
+	float intensity = 1.0 / max(1.0, sun.attenuation * distanceSquared);
+	color = sun.color * (daylight * intensity * clamp(scatterEye.w, 0.0, 1.0));
+}
+
 void main()
 {
 	// Calculate lighting using object space position and normal.
 	// The object used with this shader is a globe of unit radius centered at 0,0. That means the incoming vertex locations are
 	// also the normals at those vertexes. The atmosphereRadius enables us to calculate the actual size of this globe.
 	vec3 posRad = position * atmRadius;
+	viewRay = posRad - scatterEye.xyz;
+	scatteringSource(light.sun0, sunDirections[0], scatterColors[0]);
+	scatteringSource(light.sun1, sunDirections[1], scatterColors[1]);
+	scatteringSource(light.sun2, sunDirections[2], scatterColors[2]);
 	vertColor = computeSolarLighting(light, posRad, position, atmColor, atmAlpha);
 
 	// Calculate homogeneous vertex position using projection and model view matrices.

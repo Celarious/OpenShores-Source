@@ -4774,6 +4774,11 @@ public:
 		}
 	}
 
+	void SetScattering(const AuPoint& eye, float density) const
+	{
+		m_GLf->glUniform4f(GetUniformLoc("scatterEye"), eye.x, eye.y, eye.z, density);
+	}
+
 	// Loads and compiles all shaders. Links the shader program. Resolves attribute locations.
 	virtual void Build(AuOpenGLFunctions& GLf, const AuGLSLProgramOpt& opt);
 

@@ -5896,6 +5896,12 @@ void AuGLSLAtmosphere::Build(AuOpenGLFunctions& GLf, const AuGLSLProgramOpt& opt
 {
 	AuGLSLProgram::Build(GLf, opt);
 
+	for(const QString& name : {QStringLiteral("Atmosphere.v.glsl"), QStringLiteral("Atmosphere.f.glsl")})
+	{
+		QFile source(QStringLiteral(":/shaders/") + name);
+		if(source.open(QIODevice::ReadOnly)) s_GLSLProgramSrc.insert(name, qCompress(source.readAll()));
+	}
+
 	// Create a shader program.
 	if(s_DebugGLSL)
 		qDebug() << "AuGLSLAtmosphere::Build";

@@ -1725,7 +1725,7 @@ void DaWorldGlobe::RenderLast(const AuMatrix4x4& projection, AuAtomRenderInfo& a
 		}
 
 		//qDebug() << "DaWorldGlobe::RenderLast" << Id() << Name();
-		RenderAtmosphere(projection, model, *ari.re, ari.mm, 0, viewerAlt, !ari.IsViewTopDown(), atmillum, atmalpha);
+		RenderAtmosphere(projection, model, *ari.re, ari.mm, 0, viewerAlt, !ari.IsViewTopDown(), atmillum, atmalpha, fatmd);
 
 		// Render smoke at volcanos, vents and bomb craters.
 		if(HasAtmosphere())
@@ -2732,7 +2732,7 @@ void DaWorldGlobe::CreateWeatherRenderData(AuGLEffects& re, AuGLModelMaker& mm)
 // 'clouds' is true to render cloud layers
 // viewerContext: 0=in atmosphere, 1=outside nearby, 2=outside at a distance, 3=at globe but at model not ready yet.
 void DaWorldGlobe::RenderAtmosphere(const AuMatrix4x4& projection, const AuMatrix4x4& model, AuGLEffects& re, AuGLModelMaker& mm,
-		int viewerContext, double viewerAlt, bool clouds, float atmIllumination, float atmOpacity)
+		int viewerContext, double viewerAlt, bool clouds, float atmIllumination, float atmOpacity, float scatterDensity)
 {
 	if(re.FrustumCulling() && !AuViewFrustum(projection * model).IntersectsSphere(AuPoint(), AtmosphereRadius()))
 		return;
@@ -2886,6 +2886,7 @@ void DaWorldGlobe::RenderAtmosphere(const AuMatrix4x4& projection, const AuMatri
 			re.GLSL().AtmosphereShader().Select();
 			re.GLSL().AtmosphereShader().SetProjectionModelView(projection * model);
 			re.GLSL().AtmosphereShader().SetAtmosphereAlpha(atmOpacity);
+			re.GLSL().AtmosphereShader().SetScattering(model.UnProject(0,0,0), scatterDensity);
 			re.GLSL().AtmosphereShader().SetAtmosphereColor(atmColor);
 			re.GLSL().AtmosphereShader().SetAtmosphereRadius(AtmosphereRadius());
 
@@ -3169,6 +3170,7 @@ void DaWorldGlobe::RenderAtmosphere(const AuMatrix4x4& projection, const AuMatri
 			re.GLSL().AtmosphereShader().Select();
 			re.GLSL().AtmosphereShader().SetProjectionModelView(projection * model);
 			atmColor.setAlphaF(0);								// Atmosphere alpha will totally decide the final alpha.
+			re.GLSL().AtmosphereShader().SetScattering(AuPoint(), 0);
 			re.GLSL().AtmosphereShader().SetAtmosphereColor(atmColor);
 
 			// Suns

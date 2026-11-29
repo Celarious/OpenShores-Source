@@ -2063,7 +2063,7 @@ void DaStar::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtomRender
 			else
 			{
 				float brightness = m_Stargates.isEmpty() ? 1.f : .5f;	// Dim when stargate is active.
-				stars[star]->RenderSun(projection, ts[star], *ari.re, brightness);
+				stars[star]->RenderSun(projection, ts[star], *ari.re, brightness, true);
 			}
 		}
 	}
@@ -2317,7 +2317,8 @@ void DaStar::RenderBlackHole(const AuMatrix4x4& projection, const AuMatrix4x4& m
 }
 
 // Display this sun.
-void DaStar::RenderSun(const AuMatrix4x4& projection, const AuMatrix4x4& model, AuGLEffects& re, float brightness)
+void DaStar::RenderSun(const AuMatrix4x4& projection, const AuMatrix4x4& model, AuGLEffects& re, float brightness,
+		bool drawOuterHalo)
 {
 	if(!m_SolarDisk.VAO())
 		return;
@@ -2392,6 +2393,17 @@ void DaStar::RenderSun(const AuMatrix4x4& projection, const AuMatrix4x4& model, 
 		re.GLSL().TextureShader().SetColor(ar,ag,ab);
 		m_SolarDisk.SelectGL();
 		m_SolarDisk.DrawGL();
+
+		if(drawOuterHalo)
+		{
+			// Keep the faint outer glow at least one degree in radius for distant suns.
+			const double haloScale = qMax(5.0, model.Translation().Length() * tan(DEG2RAD) / Radius());
+			AuMatrix4x4 mvHalo(mv);
+			mvHalo.Scale(haloScale, haloScale, haloScale);
+			re.GLSL().TextureShader().SetProjectionModelView(projection * mvHalo);
+			re.GLSL().TextureShader().SetColor(ar, ag, ab, .28f);
+			m_SolarDisk.DrawGL();
+		}
 
 		// Add several rotating cloudy sprites that bisect the model, for a gaseous corona effect.
 		re.GLSL().TextureShader().SetColor(r/2, g/2, b/2);
