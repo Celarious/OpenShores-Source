@@ -5,6 +5,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
 #include "auapp.h"
+#include "aulegacygenerationbootstrap.h"
 #include "aulegacyscprotocol.h"
 #include "aulegacycityprotocol.h"
 #include "aulegacystudioprotocol.h"
@@ -51,6 +52,7 @@
 #include <SDL2/SDL.h>
 #include <signal.h>
 #include <QDir>
+#include <QDeadlineTimer>
 #include <QFile>
 #include <QMessageBox>
 #include <QSysInfo>
@@ -61,6 +63,144 @@
 #include <QTimer>
 #include <atomic>
 #include <utility>
+
+class AuStarMapQueryThread : public QThread
+{
+public:
+	AuStarMapQueryThread(QObject* parent, const QString& host, const QByteArray& request)
+		: QThread(parent), m_Host(host), m_Request(request), m_Generation(g_Au.GenerationIdentity()) {}
+
+	AuStarMapData map;
+	QList<DgEmpire> empires;
+	QString error;
+	bool obsolete = false;  // Accessed only on the UI thread.
+
+private:
+	QString m_Host;
+	QByteArray m_Request;
+	AuGameGenerationIdentity m_Generation;
+
+	void run() override
+	{
+		const int timeoutMs = 30000;
+		QDeadlineTimer deadline(timeoutMs, Qt::PreciseTimer);
+		QTcpSocket socket;
+		QTimer timer;
+		timer.setSingleShot(true);
+		timer.setTimerType(Qt::PreciseTimer);
+		bool receivedMap = false;
+		bool awaitingGeneration = m_Generation.generation == AuGameGeneration::Legacy;
+		quint32 size = 0;
+		int headerBytesLeft = 0;
+
+		connect(&timer, &QTimer::timeout, &socket, [&]() { quit(); });
+		auto sendQuery = [&]() {
+			if(socket.write(m_Request) != m_Request.size())
+			{
+				error = socket.errorString();
+				quit();
+			}
+		};
+		connect(&socket, &QTcpSocket::connected, &socket, [&]() {
+			if(!awaitingGeneration)
+			{
+				sendQuery();
+				return;
+			}
+			QByteArray capability;
+			QDataStream out(&capability, QIODevice::WriteOnly);
+			out.setVersion(QDataStream::Qt_4_1);
+			out << quint8(DtSceneServerPacket::PL_Generation);
+			AuWriteGameGenerationIdentity(out, m_Generation);
+			if(AuUtil::WritePacketSize(socket, capability.size()) < 0 || socket.write(capability) != capability.size())
+			{
+				error = socket.errorString();
+				quit();
+			}
+		});
+		auto readPackets = [&]() {
+			while(socket.bytesAvailable() && !receivedMap && error.isEmpty() && !deadline.hasExpired())
+			{
+				if(!size || headerBytesLeft)
+				{
+					AuUtil::ReadPacketSize(socket, size, headerBytesLeft);
+					if(headerBytesLeft)
+					{
+						if(socket.bytesAvailable() < headerBytesLeft)
+							return;
+						continue;
+					}
+				}
+				if(socket.bytesAvailable() < size)
+					return;
+				QDataStream in(socket.read(size));
+				in.setVersion(QDataStream::Qt_4_1);
+				size = 0;
+				quint8 type = 0;
+				in >> type;
+				if(awaitingGeneration)
+				{
+					AuGameGenerationIdentity identity;
+					QByteArray catalogue;
+					if(type != DtSceneServerPacket::PL_Generation || !AuReadGameGenerationIdentity(in, identity) ||
+							identity != m_Generation || !AuReadLegacyCataloguePayload(in, catalogue) || !in.atEnd())
+					{
+						error = AuApp::tr("The master did not confirm the current Legacy catalogue.");
+						break;
+					}
+					awaitingGeneration = false;
+					sendQuery();
+				}
+				else if(type == DtSceneServerPacket::PG_Empire)
+				{
+					DgEmpire empire;
+					empire.Rx(in);
+					if(in.status() == QDataStream::Ok)
+						empires.append(empire);
+				}
+				else if(type == DtSceneServerPacket::PG_StarMap)
+				{
+					map << in;
+					receivedMap = in.status() == QDataStream::Ok;
+				}
+				else
+					in.setStatus(QDataStream::ReadCorruptData);
+				if(in.status() != QDataStream::Ok || !in.atEnd())
+					error = AuApp::tr("Invalid star map response.");
+			}
+			if(receivedMap || !error.isEmpty() || deadline.hasExpired())
+				quit();
+		};
+		connect(&socket, &QTcpSocket::readyRead, &socket, readPackets);
+		connect(&socket, &QTcpSocket::disconnected, &socket, [&]() {
+			readPackets();
+			quit();
+		});
+		connect(&socket,
+#if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
+				&QAbstractSocket::errorOccurred,
+#else
+				QOverload<QAbstractSocket::SocketError>::of(&QAbstractSocket::error),
+#endif
+				&socket,
+				[&](QAbstractSocket::SocketError code) {
+			if(code != QAbstractSocket::RemoteHostClosedError && !receivedMap)
+			{
+				error = socket.errorString();
+				quit();
+			}
+		});
+		timer.start(timeoutMs);
+		QTimer::singleShot(0, &socket, [&]() { socket.connectToHost(m_Host, AuUtil::SceneMasterPort()); });
+		exec();
+		socket.disconnect();
+		socket.abort();
+		if(deadline.hasExpired() || !timer.isActive())
+			error = AuApp::tr("Star map query timed out.");
+		else if(!receivedMap && error.isEmpty())
+			error = AuApp::tr("Connection closed before the star map was received.");
+	}
+};
 
 struct AuScDesignCacheLoad
 {
@@ -355,6 +495,11 @@ AuApp::AuApp(int& argc, char** argv) : QApplication(argc, argv), m_KeyFilter(thi
 
 AuApp::~AuApp()
 {
+	if(m_StarMapQuery)
+	{
+		m_StarMapQuery->quit();
+		m_StarMapQuery->wait();
+	}
 	delete m_I;
 
 	// Sound
@@ -415,6 +560,9 @@ void AuApp::SetFrame(AuFrame* pFrame)
 	Q_ASSERT(pFrame);
 	Q_ASSERT(m_Model);
 	m_Frame = pFrame;
+	connect(this, SIGNAL(StarMapAllReceived()), pFrame, SLOT(StarMapUpdateAllComplete()));
+	connect(this, SIGNAL(StarMapGalaxyReceived(int)), pFrame, SLOT(StarMapUpdateGalaxyComplete(int)));
+	connect(this, SIGNAL(StarMapSectorReceived(int, AuIdList)), pFrame, SLOT(StarMapUpdateSectorComplete(int, AuIdList)));
 	connect(this, SIGNAL(AvatarsUpdated()),
 			pFrame, SLOT(AvatarsUpdated()), Qt::QueuedConnection);
 	connect(this, SIGNAL(BdExchangeBlueprintRating(quint32, QString, AuExchangeBlueprintRating)),
@@ -754,6 +902,11 @@ int AuApp::TransmitSceneBuffer(QTcpSocket& tcpSocket)
 
 void AuApp::SetRunState(RUNSTATE state)
 {
+	if(m_StarMapQuery && (state == NotLoggedIn || state == Solitaire || state == Designer))
+	{
+		m_StarMapQuery->obsolete = true;
+		m_StarMapQuery->quit();
+	}
 	//qDebug("AuApp::SetRunState - %d", state);
 	m_eState = state;
 
@@ -13212,143 +13365,112 @@ void AuApp::QueryPlayersOnline(AuPlayerOnlineStatusVector& players)
 }
 
 void AuApp::QueryStarmap(quint8 query, GALAXY galaxy, const AuId& sectorId, quint16 range, const AuId& personId,
-		quint32 personEmpireId, const AuId& personSystemId, AuIdList& sectorIds, GALAXY& sectorGalaxy)
+		quint32 personEmpireId, const AuId& personSystemId, bool clearMap, GALAXY nearbyGalaxy)
 {
+	if(StarMapQueryPending())
+		return;
+
+	auto applyMap = [=](const AuStarMapData& map) {
+		if(clearMap)
+			g_AuClient.StarMapInit(personEmpireId);
+		g_AuClient.StarMapUpdate(map);
+		if(clearMap || query == 0)
+			emit StarMapAllReceived();
+		else if(query == 1)
+			emit StarMapGalaxyReceived(galaxy);
+		else
+		{
+			AuIdList sectors;
+			GALAXY sectorGalaxy = GALAXY_Count;
+			for(const auto& entry : map.m_Sectors)
+			{
+				sectors.append(entry.first);
+				sectorGalaxy = entry.second.Galaxy();
+			}
+			emit StarMapSectorReceived(sectorGalaxy, sectors);
+		}
+
+		if(nearbyGalaxy != GALAXY_Count && (!m_StarMapQuery || !m_StarMapQuery->obsolete))
+		{
+			AuEther& ether = g_Au.LockEtheriumDelete();
+			const DaGalaxy* centerGalaxy = ether.FindGalaxy(nearbyGalaxy);
+			if(centerGalaxy)
+			{
+				DaAtomList subs;
+				centerGalaxy->ListSupersector(sectorId, subs);
+				for(const DaAtom* atom : subs)
+				{
+					const DaSector* sector = dynamic_cast<const DaSector*>(atom);
+					if(sector)
+						Frame()->StarMapAddSector(sector, personEmpireId);
+				}
+			}
+			g_Au.UnlockEtheriumDelete();
+		}
+		return map.m_Sectors.empty() ? tr("Query complete. No sectors returned.") : tr("Star map updated.");
+	};
+
 	if(IsSingleUserMode())
 	{
-		AuStarMapData starMap;
-		m_I->CollectStarMapData(personEmpireId, starMap, query, galaxy, sectorId, range, personSystemId);
-		g_AuClient.StarMapUpdate(starMap);
-		for(unordered_map<AuId, AuStarMapSector, AuIdHash>::const_iterator si = starMap.m_Sectors.cbegin();
-				si != starMap.m_Sectors.cend(); si++)
-		{
-			sectorIds.append((*si).first);
-			sectorGalaxy = (*si).second.Galaxy();	// They should all have the same galaxy.
-		}
+		AuStarMapData map;
+		m_I->CollectStarMapData(personEmpireId, map, query, galaxy, sectorId, range, personSystemId);
+		emit StarMapQueryStatusChanged(applyMap(map), true);
+		return;
 	}
-	else
-	{
-		// This query must be made to the master scene server. By now, the client is talking to a worker.
-		sectorGalaxy = GALAXY_Count;	// galaxy of returned sectors when query is sector
-		QTcpSocket tcpSocket;
-		tcpSocket.connectToHost(g_Au.SceneMasterName(), AuUtil::SceneMasterPort());
-		tcpSocket.waitForConnected(10000);
-		if(tcpSocket.state() != QAbstractSocket::UnconnectedState)
+
+	const DgData& gd = g_Au.LockDataForRead();
+	const quint32 playerId = gd.PlayerId();
+	const quint32 confirmation = gd.ConfirmationNumber();
+	QList<quint32> empireIds;
+	gd.m_gEmpires.EmpireIds(empireIds);
+	g_Au.UnlockData();
+
+	QByteArray payload;
+	QDataStream out(&payload, QIODevice::WriteOnly);
+	out.setVersion(QDataStream::Qt_4_1);
+	out << quint8(DtSceneServerPacket::PG_StarMap) << playerId << confirmation << personId
+			<< personEmpireId << personSystemId << query;
+	if(query == 1)
+		out << quint8(galaxy);
+	else if(query == 2)
+		out << sectorId << range;
+	out << quint16(empireIds.size());
+	for(quint32 id : empireIds)
+		out << id;
+	QByteArray request;
+	AuUtil::WritePacketSize(request, payload.size());
+	request.append(payload);
+
+	AuStarMapQueryThread* worker = new AuStarMapQueryThread(this, g_Au.SceneMasterName(), request);
+	m_StarMapQuery = worker;
+	connect(worker, &QThread::finished, this, [=]() {
+		const DgData& current = g_Au.LockDataForRead();
+		const bool sameSession = !worker->obsolete && current.PlayerId() == playerId &&
+				current.ConfirmationNumber() == confirmation && current.ClientUnitId() == personId;
+		g_Au.UnlockData();
+		QString status;
+		bool succeeded = false;
+		if(sameSession && g_AuClient.StarMapEmpire() == personEmpireId)
 		{
-			// The connection attempt succeeded.
-			// Transmit the players query packet to the master server and wait for a reply.
-			// We also send the version so it can be verified right off.
-			// We send the player id and confirmation number because we're not actually logged into the master server. The
-			// confirmation number gives the master a tiny bit of validity checking to insure we're allowed to do this.
-			const DgData& gd = g_Au.LockDataForRead();
-			quint32 playerId = gd.PlayerId();
-			quint32 confirmNum = gd.ConfirmationNumber();
-			QList<quint32> empireIds;
-			gd.m_gEmpires.EmpireIds(empireIds);
-			g_Au.UnlockData();
-
-			QByteArray ba;
-			QDataStream out(&ba, QIODevice::WriteOnly);
-			out.setVersion(QDataStream::Qt_4_1);
-			out << (quint8)DtSceneServerPacket::PG_StarMap;
-			out << playerId;
-			out << confirmNum;
-			out << personId;
-			out << personEmpireId;
-			out << personSystemId;
-			out << query;
-			if(query == 1)
-				out << (quint8)galaxy;
-			else if(query == 2)
+			if(worker->error.isEmpty())
 			{
-				out << sectorId;
-				out << range;
+				DgData& data = g_Au.LockDataForWrite();
+				for(const DgEmpire& empire : worker->empires)
+					if(!data.HasEmpire(empire.m_id))
+						data.ReplaceEmpire(empire);
+				g_Au.UnlockData();
+				status = applyMap(worker->map);
+				succeeded = true;
 			}
-			// Send the list of empire ids that I already have. The server will send any additional ones I need with the star map.
-			out << (quint16)empireIds.size();
-			for(QList<quint32>::const_iterator ei = empireIds.cbegin(); ei != empireIds.cend(); ei++)
-				out << *ei;
-			AuUtil::WritePacketSize(tcpSocket, ba.size());
-			tcpSocket.write(ba);
-			tcpSocket.waitForBytesWritten(10000);
-
-			// The server will send back a reply, good or bad.
-			quint32 packetSize = 0;
-			int packetSizeBytesLeft = 0;
-			tcpSocket.waitForReadyRead(10000);
-			while(tcpSocket.state() != QAbstractSocket::UnconnectedState || tcpSocket.bytesAvailable())
-			{
-				// Pull in any data that is waiting for us.
-				while(tcpSocket.bytesAvailable())
-				{
-					if(!packetSize || packetSizeBytesLeft)
-					{
-						AuUtil::ReadPacketSize(tcpSocket, packetSize, packetSizeBytesLeft);
-						if(packetSizeBytesLeft)
-							break;					// We don't have all of the packet size bytes yet.
-					}
-
-					// Wait until all of the bytes arrive.
-					if(tcpSocket.bytesAvailable() < packetSize)
-						break;
-
-					// It is now safe to read our data packet from the socket buffer.
-					QByteArray ba = tcpSocket.read(packetSize);
-					packetSize = 0;
-
-					// Read the contents of the packet.
-					QDataStream block(ba);
-					block.setVersion(QDataStream::Qt_4_1);
-
-					// The first byte is always the packet type.
-					quint8 ptype;
-					block >> ptype;
-					bool weAreDone = false;
-					switch(ptype)
-					{
-					case DtSceneServerPacket::PG_StarMap:
-						{
-							//qDebug() << "AuLocatorStarMap::PostQuery PG_StarMap";
-							AuStarMapData starMap;
-							starMap << block;
-							g_AuClient.StarMapUpdate(starMap);
-							for(unordered_map<AuId, AuStarMapSector, AuIdHash>::const_iterator si = starMap.m_Sectors.cbegin();
-									si != starMap.m_Sectors.cend(); si++)
-							{
-								sectorIds.append((*si).first);
-								sectorGalaxy = (*si).second.Galaxy();	// They should all have the same galaxy.
-							}
-							// The server sends the PG_Empire packets first. We are done when we get the PG_StarMap packet.
-							weAreDone = true;
-						}
-						break;
-
-					case DtSceneServerPacket::PG_Empire:
-						{
-							//qDebug() << "AuLocatorStarMap::PostQuery PG_Empire";
-							DgEmpire rec;
-							rec.Rx(block);
-							DgData& gd = g_Au.LockDataForWrite();
-							gd.ReplaceEmpire(rec);	// Replaces existing record if it exists.
-							g_Au.UnlockData();
-						}
-						break;
-
-					default:
-						qWarning("RequestData received unexpected packet type %d reply", ptype);
-						break;
-					}
-
-					// Close the socket.
-					if(weAreDone && tcpSocket.state() != QAbstractSocket::UnconnectedState)
-						tcpSocket.disconnectFromHost();
-				}
-
-				if(tcpSocket.state() != QAbstractSocket::UnconnectedState)
-					tcpSocket.waitForDisconnected(100);
-			}
+			else
+				status = tr("Star map query failed. %1").arg(worker->error);
 		}
-	}
+		m_StarMapQuery = nullptr;
+		worker->deleteLater();
+		emit StarMapQueryStatusChanged(status, succeeded);
+	}, Qt::QueuedConnection);
+	worker->start();
+	emit StarMapQueryStatusChanged(tr("Querying star map…"), false);
 }
 
 void AuApp::ItLibraryRequestDesigns()

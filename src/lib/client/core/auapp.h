@@ -38,6 +38,7 @@ class AuPlayerOnlineStatusVector;
 class AuScPart;
 class AuScParts;
 class AuSound;
+class AuStarMapQueryThread;
 struct AuScDesignCacheLoad;
 namespace AuLegacyCityProtocol { struct Request; }
 namespace AuLegacyStudioProtocol { struct Request; }
@@ -107,6 +108,7 @@ private:
 	quint32 m_LegacyCityNextToken = 0;
 	quint32 m_LegacyStudioNextToken = 0;
 	QHash<quint64, std::shared_ptr<AuScDesignCacheLoad>> m_ScDesignCacheLoads;
+	AuStarMapQueryThread* m_StarMapQuery = nullptr;
 	bool								m_wasConnected;			// true if we are ever connected to the server
 
 	// EstFirstEmpire data that must be resent when deferred.
@@ -813,10 +815,9 @@ public:
 	void QueryPlayersOnline(AuPlayerOnlineStatusVector& players);
 
 	// 'query' is 0=universe, 1=galaxy, 2=sector
-	// 'sectorIds' is filled with sector ids when query is sector
-	// 'sectorGalaxy' set to galaxy of returned sectors when query is sector
 	void QueryStarmap(quint8 query, GALAXY galaxy, const AuId& sectorId, quint16 range, const AuId& personId,
-			quint32 personEmpireId, const AuId& personSystemId, AuIdList& sectorIds, GALAXY& sectorGalaxy);
+			quint32 personEmpireId, const AuId& personSystemId, bool clearMap, GALAXY nearbyGalaxy);
+	bool StarMapQueryPending() const { return m_StarMapQuery != nullptr; }
 
 	void ReleaseBerth();
 
@@ -1769,6 +1770,10 @@ private:
 	void SummonDormantShip(const AuId& shipId, const AuId& crewId, GALAXY toGalaxy);
 
 signals:
+	void StarMapQueryStatusChanged(const QString& message, bool succeeded);
+	void StarMapAllReceived();
+	void StarMapGalaxyReceived(int galaxy);
+	void StarMapSectorReceived(int galaxy, AuIdList sectorIds);
 	void ArenaReadySignal(AuArenaReady arena);
 
 	void AvatarsUpdated();

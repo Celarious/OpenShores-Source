@@ -28,6 +28,7 @@
 #include <QFileDialog>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QLabel>
 #include <QProgressDialog>
 #include <QRunnable>
 #include <QSpinBox>
@@ -35,6 +36,7 @@
 #include <QTcpSocket>
 #include <QThreadPool>
 #include <QVBoxLayout>
+#include <QTimer>
 #include <atomic>
 
 static QColor	s_AvatarColor(32,255,32);
@@ -474,12 +476,32 @@ AuLocatorStarMap::AuLocatorStarMap(QWidget* parent) : QWidget(parent)
 	m_Splitter->setCollapsible(0, false);						// Prevent starmap from collapsing to 0. People lose it.
 	connect(m_Splitter, SIGNAL(splitterMoved(int, int)), SLOT(SplitterMoved(int, int)));
 
+	QWidget* map = m_Splitter->widget(0);
+	QVBoxLayout* overlay = new QVBoxLayout(map);
+	overlay->setContentsMargins(6, 6, 6, 6);
+	overlay->setSizeConstraint(QLayout::SetNoConstraint);
+	QLabel* queryStatus = new QLabel(map);
+	queryStatus->setTextFormat(Qt::PlainText);
+	queryStatus->setWordWrap(true);
+	queryStatus->setAttribute(Qt::WA_TransparentForMouseEvents);
+	overlay->addWidget(queryStatus, 0, Qt::AlignLeft | Qt::AlignTop);
+	QTimer* hideStatus = new QTimer(queryStatus);
+	hideStatus->setSingleShot(true);
+	connect(hideStatus, &QTimer::timeout, queryStatus, &QLabel::hide);
+	auto showQueryStatus = [this, queryStatus, hideStatus](const QString& text, bool succeeded) {
+		hideStatus->stop();
+		queryStatus->setText(text);
+		queryStatus->setVisible(!text.isEmpty());
+		if(succeeded)
+			hideStatus->start(10000);
+		m_RequestData->setDisabled(auApp->StarMapQueryPending());
+	};
+	connect(auApp, &AuApp::StarMapQueryStatusChanged, this, showQueryStatus);
+	showQueryStatus(auApp->StarMapQueryPending() ? tr("Querying star map…") : QString(), false);
 	QGridLayout* lay = new QGridLayout;
-	int row=0;
-	lay->addLayout(buttonRow, row,0);
-	row++;
-	lay->addWidget(m_Splitter, row,0);
-	lay->setRowStretch(row, 1);
+	lay->addLayout(buttonRow, 0, 0);
+	lay->addWidget(m_Splitter, 1, 0);
+	lay->setRowStretch(1, 1);
 	lay->setMargin(2);
 	lay->setSpacing(2);
 	setLayout(lay);
@@ -496,9 +518,6 @@ AuLocatorStarMap::AuLocatorStarMap(QWidget* parent) : QWidget(parent)
 	connect(this, SIGNAL(StarMapAllRequested()), frame, SLOT(StarMapUpdateAllStarted()));
 	connect(this, SIGNAL(StarMapGalaxyRequested(int)), frame, SLOT(StarMapUpdateGalaxyStarted(int)));
 	connect(this, SIGNAL(StarMapSectorRequested(AuId, unsigned int)), frame, SLOT(StarMapUpdateSectorStarted(AuId, unsigned int)));
-	connect(this, SIGNAL(StarMapAllReceived()), frame, SLOT(StarMapUpdateAllComplete()));
-	connect(this, SIGNAL(StarMapGalaxyReceived(int)), frame, SLOT(StarMapUpdateGalaxyComplete(int)));
-	connect(this, SIGNAL(StarMapSectorReceived(int, AuIdList)), frame, SLOT(StarMapUpdateSectorComplete(int, AuIdList)));
 }
 
 AuLocatorStarMap::~AuLocatorStarMap()
@@ -985,36 +1004,14 @@ void AuLocatorStarMap::SaveSettings()
 
 void AuLocatorStarMap::RequestData()
 {
+	if(auApp->StarMapQueryPending())
+		return;
 	AuStarMapQuery dlg(this);
 	if(dlg.exec() != QDialog::Accepted)
 		return;
-	quint32 empireId = g_AuClient.StarMapEmpire();
-	if(dlg.ClearMap())
-	{
-		g_AuClient.StarMapInit(empireId);
-		InitPlaces();
-	}
-	AuId sceneSector(auApp->Frame()->View()->SceneSector());
-	PostQuery(dlg.Query(), dlg.Galaxy(), sceneSector, dlg.Range());
-	if(dlg.Include3xSectors())
-	{
-		// Add sectors in the 3x3x3 box around the scene atom.
-		GALAXY gal = auApp->Frame()->View()->SceneGalaxy();
-		AuEther& ether = g_Au.LockEtheriumDelete();
-		const DaGalaxy* galaxy = ether.FindGalaxy(gal);
-		if(galaxy)
-		{
-			DaAtomList subs;
-			galaxy->ListSupersector(sceneSector, subs);
-			for(DaAtomList::const_iterator it = subs.cbegin(); it != subs.cend(); it++)
-			{
-				const DaSector* sector = dynamic_cast<const DaSector*>(*it);
-				if(sector)
-					auApp->Frame()->StarMapAddSector(sector, empireId);
-			}
-		}
-		g_Au.UnlockEtheriumDelete();
-	}
+	AuView* view = auApp->Frame()->View();
+	PostQuery(dlg.Query(), dlg.Galaxy(), view->SceneSector(), dlg.Range(), dlg.ClearMap(),
+			dlg.Include3xSectors() ? view->SceneGalaxy() : GALAXY_Count);
 }
 
 void AuLocatorStarMap::QuerySector(const AuId& sectorId)
@@ -1022,8 +1019,11 @@ void AuLocatorStarMap::QuerySector(const AuId& sectorId)
 	PostQuery(0, GALAXY_Count, sectorId, 0);
 }
 
-void AuLocatorStarMap::PostQuery(int what, GALAXY galaxy, const AuId& sectorId, quint16 range)
+void AuLocatorStarMap::PostQuery(int what, GALAXY galaxy, const AuId& sectorId, quint16 range, bool clearMap,
+		GALAXY nearbyGalaxy)
 {
+	if(auApp->StarMapQueryPending())
+		return;
 	const DgData& gd = g_Au.LockDataForRead();
 	AuId personId = gd.ClientUnitId();
 	g_Au.UnlockData();
@@ -1053,24 +1053,7 @@ void AuLocatorStarMap::PostQuery(int what, GALAXY galaxy, const AuId& sectorId, 
 		return;
 	}
 
-	// This query must be made to the master scene server. By now, the client is talking to a worker.
-	AuIdList sectorIds;					// returned sector ids when query is sector
-	GALAXY sectorGalaxy = GALAXY_Count;	// galaxy of returned sectors when query is sector
-	auApp->QueryStarmap(query, galaxy, sectorId, range, personId, personEmpireId, personSystemId, sectorIds, sectorGalaxy);
-
-	//qDebug() << "AuLocatorStarMap::RequestData sectors received" << sectorIds.size() << "query what" << what;
-	switch(what)
-	{
-	case 0:	// sector
-		emit StarMapSectorReceived(sectorGalaxy, sectorIds);
-		break;
-	case 1:	// galaxy
-		emit StarMapGalaxyReceived(galaxy);
-		break;
-	case 2:	// all
-		emit StarMapAllReceived();
-		break;
-	}
+	auApp->QueryStarmap(query, galaxy, sectorId, range, personId, personEmpireId, personSystemId, clearMap, nearbyGalaxy);
 }
 
 void AuLocatorStarMap::StarMapUpdateAllStarted()
@@ -1093,7 +1076,7 @@ void AuLocatorStarMap::StarMapUpdateSectorStarted(const AuId& sectorId, unsigned
 
 void AuLocatorStarMap::StarMapUpdateAllComplete()
 {
-	m_RequestData->setEnabled(true);
+	m_RequestData->setDisabled(auApp->StarMapQueryPending());
 	if(PlacesPreparing()) { m_PrepareDirty = true; m_PlacesValid = false; return; }
 
 	// Get current selection so we can restore it.
@@ -1118,7 +1101,7 @@ void AuLocatorStarMap::StarMapUpdateAllComplete()
 
 void AuLocatorStarMap::StarMapUpdateGalaxyComplete(GALAXY galaxy)
 {
-	m_RequestData->setEnabled(true);
+	m_RequestData->setDisabled(auApp->StarMapQueryPending());
 	if(PlacesPreparing()) { m_PrepareDirty = true; m_PlacesValid = false; return; }
 
 	// Get current selection so we can restore it.
@@ -1143,7 +1126,7 @@ void AuLocatorStarMap::StarMapUpdateGalaxyComplete(GALAXY galaxy)
 
 void AuLocatorStarMap::StarMapUpdateSectorComplete(GALAXY galaxy, const AuIdList& sectorIds)
 {
-	m_RequestData->setEnabled(true);
+	m_RequestData->setDisabled(auApp->StarMapQueryPending());
 	if(PlacesPreparing()) { m_PrepareDirty = true; m_PlacesValid = false; return; }
 
 	// Get current selection so we can restore it.
@@ -2183,7 +2166,7 @@ void AuLocatorStarMap::EmpireDataChanged()
 	UpdatePlaceFlags();
 
 	if(m_RequestData)
-		m_RequestData->setEnabled(true);
+		m_RequestData->setDisabled(auApp->StarMapQueryPending());
 }
 
 void AuLocatorStarMap::PlaceClicked(const AuId& id)

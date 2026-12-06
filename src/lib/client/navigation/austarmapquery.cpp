@@ -74,7 +74,7 @@ AuStarMapQuery::AuStarMapQuery(QWidget* parent) : AuDialog(parent)
 	m_ClearMap = new QCheckBox(tr("Clear Star Map"), this);
 	m_ClearMap->setChecked(lastClear);
 	m_ClearMap->setToolTip(tr("<html>"
-				"Star map is cleared before requesting new information. "
+				"Replace the current star map when the query succeeds. "
 				"The resulting star map will contain only the newly queried information. "
 				"</html>"));
 

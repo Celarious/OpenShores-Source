@@ -116,11 +116,8 @@ public:
 	void StarMapUpdateSectorStarted(const AuId& sector, unsigned int range);
 
 signals:
-	void StarMapAllReceived();
 	void StarMapAllRequested();
-	void StarMapGalaxyReceived(int galaxy);
 	void StarMapGalaxyRequested(int galaxy);
-	void StarMapSectorReceived(int galaxy, AuIdList sectorIds);
 	void StarMapSectorRequested(AuId sector, unsigned int range);
 
 public slots:
@@ -182,7 +179,8 @@ protected:
 	void AddSectorPlaces(unordered_map<AuId, AuStarMapSector, AuIdHash>::const_iterator sectI,
 			const DgEmpire& personEmpire, QHash<quint32, QIcon>& empireFlagIcons,
 			const QIcon& sectorIcon, const QIcon& systemIcon, const QIcon& scannedSystemIcon, const QIcon& cityIcon);
-	void PostQuery(int what, GALAXY galaxy, const AuId& sectorId, quint16 range);
+	void PostQuery(int what, GALAXY galaxy, const AuId& sectorId, quint16 range, bool clearMap = false,
+			GALAXY nearbyGalaxy = GALAXY_Count);
 	void SelectPlace(const AuId& id);
 	void SelectPlaces(const AuIdList& ids);
 	bool SelectPlaceRecursive(const AuId& id, const QModelIndex& parentIdx, QItemSelectionModel::SelectionFlag cmd);
