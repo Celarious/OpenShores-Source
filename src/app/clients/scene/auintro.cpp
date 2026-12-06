@@ -7,7 +7,6 @@
 #include "auintro.h"
 //
 #include "auapp.h"
-#include "aucrypt.h"
 #include "auglobal.h"
 #include "aulogincomm.h"
 #include "AuMsgDialog.h"
@@ -15,7 +14,7 @@
 #include <QCheckBox>
 #include <QEventLoop>
 #include <QGroupBox>
-#include <QLabel>
+#include <QCryptographicHash>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
@@ -384,185 +383,43 @@ void AuIntro::LaunchSolo()
 
 AuIntroLaunch::AuIntroLaunch(AuIntro* parent) : QWidget(parent)
 {
-	QString affirmText = tr("<html>"
-			"<p>"
-			"<i>%1</i> presents a comprehensive simulation of life, including mating. "
-			"<u>The theme is not pornography</u> but this game can create scenes with strong sexual content. "
-			"</p>"
-			"<p>"
-			"<i>%1</i> is intended for a mature audience. "
-			"Communications between players are not censored. "
-			"Nudity and adult situations are graphically depicted. "
-			"</p>"
-			"<p>"
-			"<b>You must be 17 years of age or older to run this software.</b> "
-			"</p>"
-			"</html>").arg(g_Au.ApplicationName());
-	QDataStream ds(&m_Affirm, QIODevice::WriteOnly);
-	ds.setVersion(QDataStream::Qt_5_7);
-	ds << affirmText;
-	m_Affirm.Crypt(0x5592);
-
-	// The user must affirm that they are 17 years or older.
-	bool mustAffirm17 = true;
-	QString affirm17 = g_Au.Settings().readEntry("/Launch/Affirm17", "");
-	if(affirm17 != "")
-	{
-		// An affirm date has been stored.
-		// Make them reaffirm if the affirm date looks bogus or if the affirmation text changes.
-		QDateTime when = QDateTime::fromString(affirm17);
-		QDateTime now = QDateTime::currentDateTimeUtc();
-		//qDebug() << "whenAffirmed" << when << "now" << now << "days" << when.daysTo(now);
-		if(!when.isNull() && when < now)
-		{
-			// We have a valid looking affirmation date.
-			// Check to see if the affirmation text has changed.
-			QByteArray affirmedWhat;
-			g_Au.Settings().readEntry("/Launch/Affirm", affirmedWhat);
-			if(affirmedWhat == m_Affirm)
-				mustAffirm17 = false;		// Affirmation text did not change.
-		}
-	}
-
-	m_Mature17Icon = new QLabel(this);
-	m_Mature17Icon->setPixmap(QPixmap(":data/Mature17Plus.png"));
-	m_Mature17Icon->setVisible(mustAffirm17);
-
-	m_Mature17Label = new QLabel(affirmText, this);
-	m_Mature17Label->setWordWrap(true);
-	m_Mature17Label->setAlignment(Qt::AlignCenter);
-	m_Mature17Label->setVisible(mustAffirm17);
-
-	m_Mature17Check = new QCheckBox(tr("I am at least 17 years of age."), this);
-	m_Mature17Check->setVisible(mustAffirm17);
-	connect(m_Mature17Check, SIGNAL(clicked()), SLOT(Mature17Clicked()));
-
-	m_LoginButton = new QToolButton(this);
-	m_LoginButton->setIcon(QIcon(QPixmap(":data/HazeronStart.png").scaled(256,144,Qt::KeepAspectRatio,Qt::SmoothTransformation)));
-	m_LoginButton->setIconSize(QSize(256,144));
-	m_LoginButton->setToolTip(tr("<html><b>Play <i>%1</i>...</b><br>"
+	QToolButton* loginButton = new QToolButton(this);
+	loginButton->setIcon(QIcon(QPixmap(":data/HazeronStart.png").scaled(256,144,Qt::KeepAspectRatio,Qt::SmoothTransformation)));
+	loginButton->setIconSize(QSize(256,144));
+	loginButton->setToolTip(tr("<html><b>Play <i>%1</i>...</b><br>"
 				"Plays <i>%1</i>, the MMO sandbox universe."
 				"</html>").arg(g_Au.ApplicationName()));
-	m_LoginButton->setFocusPolicy(Qt::NoFocus);
-	m_LoginButton->setVisible(!mustAffirm17);
-	connect(m_LoginButton, SIGNAL(clicked()), SIGNAL(LaunchLogin()));
+	loginButton->setFocusPolicy(Qt::NoFocus);
+	connect(loginButton, SIGNAL(clicked()), SIGNAL(LaunchLogin()));
 
-	m_DesignerButton = new QToolButton(this);
-	m_DesignerButton->setIcon(QIcon(":data/DesignerStart.png"));
-	m_DesignerButton->setIconSize(QSize(128,72));
-	m_DesignerButton->setToolTip(tr("<html><b>Design Studio...</b><br>"
+	QToolButton* designerButton = new QToolButton(this);
+	designerButton->setIcon(QIcon(":data/DesignerStart.png"));
+	designerButton->setIconSize(QSize(128,72));
+	designerButton->setToolTip(tr("<html><b>Design Studio...</b><br>"
 				"Starts the <i>%1</i> design studio in solitaire architect mode. "
 				"</html>").arg(g_Au.ApplicationName()));
-	m_DesignerButton->setFocusPolicy(Qt::NoFocus);
-	m_DesignerButton->setVisible(!mustAffirm17);
-	connect(m_DesignerButton, SIGNAL(clicked()), SIGNAL(LaunchDesigner()));
+	designerButton->setFocusPolicy(Qt::NoFocus);
+	connect(designerButton, SIGNAL(clicked()), SIGNAL(LaunchDesigner()));
 
 #if defined(INTRO_SOLO_TOO)
-	m_SoloButton = new QToolButton(this);
-	m_SoloButton->setIcon(QIcon(":data/HSSSmallCapsule.png"));
-	m_SoloButton->setIconSize(QSize(231,87));
-	m_SoloButton->setToolTip(QObject::tr("<html><b>Play <i>Hazeron Starship</i>...</b><br>"
+	QToolButton* soloButton = new QToolButton(this);
+	soloButton->setIcon(QIcon(":data/HSSSmallCapsule.png"));
+	soloButton->setIconSize(QSize(231,87));
+	soloButton->setToolTip(QObject::tr("<html><b>Play <i>Hazeron Starship</i>...</b><br>"
 				"Plays <i>Hazeron Starship</i>, the sandbox universe. "
 				"</html>"));
-	m_SoloButton->setFocusPolicy(Qt::NoFocus);
-	m_SoloButton->setVisible(!mustAffirm17);
-	connect(m_SoloButton, SIGNAL(clicked()), SIGNAL(LaunchSolitaire()));
+	soloButton->setFocusPolicy(Qt::NoFocus);
+	connect(soloButton, SIGNAL(clicked()), SIGNAL(LaunchSolitaire()));
 #endif
 
-	m_Mature17Button = new QToolButton(this);
-	m_Mature17Button->setAutoRaise(true);
-	m_Mature17Button->setIcon(QIcon(QPixmap(":data/Mature17Plus.png").scaled(32,32,Qt::KeepAspectRatio,Qt::SmoothTransformation)));
-	m_Mature17Button->setIconSize(QSize(32,32));
-	m_Mature17Button->setToolTip(QObject::tr("<html>"
-				"<p><b>Show Mature 17+ Warning</b><br>"
-				"The mature 17+ warning message must be acknowleged before playing <i>%1</i>. "
-				"The message is reshown whenever the warning message changes. "
-				"</p>"
-				"</html>").arg(g_Au.ApplicationName()));
-	m_Mature17Button->setVisible(!mustAffirm17);
-	connect(m_Mature17Button, SIGNAL(clicked()), SLOT(Mature17Show()));
-
-	QVBoxLayout* glay = new QVBoxLayout;
-	{
-		QHBoxLayout* gl1 = new QHBoxLayout;
-		gl1->addStretch();
-		gl1->addWidget(m_LoginButton);
-		gl1->addStretch();
-		glay->addLayout(gl1);
-
-#if defined(INTRO_SOLO_TOO)
-		QHBoxLayout* gl2 = new QHBoxLayout;
-		gl2->addStretch();
-		gl2->addWidget(m_SoloButton);
-		gl2->addStretch();
-		glay->addLayout(gl2);
-#endif
-
-		QHBoxLayout* gl3 = new QHBoxLayout;
-		gl3->addStretch();
-		gl3->addWidget(m_DesignerButton);
-		gl3->addStretch();
-		glay->addLayout(gl3);
-		glay->addStretch();
-	}
-
-	QGridLayout* mlay = new QGridLayout;
-	mlay->addWidget(m_Mature17Icon, 0,1);
-	mlay->addWidget(m_Mature17Label, 1,1);
-	mlay->addWidget(m_Mature17Check, 2,1);
-	mlay->setColumnStretch(0, 10);
-	mlay->setColumnStretch(2, 10);
-
-	QHBoxLayout* slay = new QHBoxLayout;
-	slay->addStretch();
-	slay->addWidget(m_Mature17Button);
-	slay->addStretch();
-
-	QVBoxLayout* lay = new QVBoxLayout;
+	QVBoxLayout* lay = new QVBoxLayout(this);
 	lay->addStretch(30);
-	lay->addLayout(mlay);
-	lay->addLayout(glay);
+	lay->addWidget(loginButton, 0, Qt::AlignHCenter);
+#if defined(INTRO_SOLO_TOO)
+	lay->addWidget(soloButton, 0, Qt::AlignHCenter);
+#endif
+	lay->addWidget(designerButton, 0, Qt::AlignHCenter);
 	lay->addStretch(10);
-	lay->addLayout(slay);
-	setLayout(lay);
-}
-
-AuIntroLaunch::~AuIntroLaunch()
-{
-}
-
-void AuIntroLaunch::Mature17Show()
-{
-	m_Mature17Check->show();
-	m_Mature17Check->setChecked(false);
-	m_Mature17Icon->show();
-	m_Mature17Label->show();
-	m_DesignerButton->hide();
-	m_LoginButton->hide();
-	m_Mature17Button->hide();
-#if defined(INTRO_SOLO_TOO)
-	m_SoloButton->hide();
-#endif
-}
-
-void AuIntroLaunch::Mature17Clicked()
-{
-	// Store the current date and time.
-	AuTime now(AuTime::Now());
-	g_Au.Settings().writeEntry("/Launch/Affirm17", now.UTC().toString());
-
-	// Store the text that was affirmed.
-	g_Au.Settings().writeEntry("/Launch/Affirm", m_Affirm);
-
-	m_Mature17Check->hide();
-	m_Mature17Icon->hide();
-	m_Mature17Label->hide();
-	m_DesignerButton->show();
-	m_LoginButton->show();
-	m_Mature17Button->show();
-#if defined(INTRO_SOLO_TOO)
-	m_SoloButton->show();
-#endif
 }
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|

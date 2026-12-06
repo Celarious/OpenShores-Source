@@ -483,26 +483,6 @@ AuSetRender::AuSetRender(bool glContextOk, QWidget *parent) : QWidget(parent)
 	legacyBuildingLOD->setToolTip(tr("Draw LOD'd old buildings beyond the Building View Range. Applies immediately."));
 	connect(legacyBuildingLOD, &QCheckBox::toggled, this, [](bool enabled) { g_Au.SetLegacyBuildingLODTest(enabled); });
 
-	if(!g_Au.IsSceneSolo())
-	{
-		m_RatingCombo = new QComboBox(this);
-		m_RatingCombo->setMaximumWidth(250);
-		m_RatingCombo->addItem(AuGlobal::RatingDescription(AuGlobal::Everyone), AuGlobal::Everyone);
-		m_RatingCombo->addItem(AuGlobal::RatingDescription(AuGlobal::Teen), AuGlobal::Teen);
-		m_RatingCombo->addItem(AuGlobal::RatingDescription(AuGlobal::Mature), AuGlobal::Mature);
-		m_RatingCombo->addItem(AuGlobal::RatingDescription(AuGlobal::Adult), AuGlobal::Adult);
-		m_RatingCombo->setToolTip(tr("<html>Choose a play rating. "
-					"This affects your play experience; it does not affect what other players see or do. "
-					"Nudity and mating only apply to sentient beings. "
-					"Wild animals are always nude and they do not mate. "
-					"</html>"));
-		cur = m_RatingCombo->findData(g_Au.Rating());
-		m_RatingCombo->setCurrentIndex(cur);
-		connect(m_RatingCombo, SIGNAL(currentIndexChanged(int)), SLOT(SetRating(int)));
-	}
-	else
-		m_RatingCombo = 0;
-
 	/*
 	// Tree/shrub generation.
 	QGroupBox* plantGroup = new QGroupBox(tr("Plant Model Generator"));
@@ -961,8 +941,6 @@ AuSetRender::AuSetRender(bool glContextOk, QWidget *parent) : QWidget(parent)
 	}
 
 	QVBoxLayout* cklay = new QVBoxLayout;
-	if(m_RatingCombo)
-		cklay->addWidget(m_RatingCombo);
 	cklay->addWidget(cbdrawme);
 	cklay->addWidget(ckdrawgun);
 	cklay->addWidget(ckdrawframedpics);
@@ -1513,13 +1491,5 @@ void AuSetRender::FieldOfViewChanged(int value)
 	double fovy = (double)value * DEG2RAD;
 	g_Au.SetFieldOfViewY(fovy);
 	m_FoVLabel->setText(QString("%1%2").arg(g_Au.FieldOfViewY()*RAD2DEG, 0,'f',0).arg(g_Au.DegreeSymbol()));
-}
-
-void AuSetRender::SetRating(int index)
-{
-	if(!m_RatingCombo)
-		return;
-	AuGlobal::RATING rating = (AuGlobal::RATING)m_RatingCombo->itemData(index).toInt();
-	g_Au.SetRating(rating);
 }
 

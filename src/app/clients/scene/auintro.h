@@ -7,7 +7,7 @@
 #ifndef AuIntro_H
 #define AuIntro_H
 
-#include "aucrypt.h"
+#include <QByteArray>
 #include "auelapsedtimer.h"
 #include "auintrobase.h"
 
@@ -19,7 +19,6 @@ class QKeyEvent;
 class QLineEdit;
 class QPushButton;
 class QStackedLayout;
-class QToolButton;
 
 //#define INTRO_SOLO_TOO					// When defined, Hazeron Starship can be played using this client.
 
@@ -109,24 +108,9 @@ signals:
 class AuIntroLaunch : public QWidget
 {
 	Q_OBJECT;
-	AuCrypt								m_Affirm;
-
-	// Widgets
-	QToolButton*						m_DesignerButton;
-	QToolButton*						m_LoginButton;
-	QToolButton*						m_Mature17Button;
-	QCheckBox*							m_Mature17Check;
-	QLabel*								m_Mature17Icon;
-	QLabel*								m_Mature17Label;
-	QToolButton*						m_SoloButton;
 
 public:
 	AuIntroLaunch(AuIntro* parent=0);
-	virtual ~AuIntroLaunch();
-
-protected slots:
-	void Mature17Clicked();
-	void Mature17Show();
 
 signals:
 	void LaunchDesigner();

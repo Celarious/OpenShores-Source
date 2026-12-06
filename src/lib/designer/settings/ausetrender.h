@@ -55,7 +55,6 @@ private:
 	QLabel*								m_MaxLightsLabel;
 	QLabel*								m_OpenGLInfo;
 	QLabel*								m_PlantTextureSize;
-	QComboBox*							m_RatingCombo;
 	QLabel*								m_RockViewRange;
 	QLabel*								m_ShrubViewRange;
 	QCheckBox*							m_SkyBoxMipmap;
@@ -116,7 +115,6 @@ protected slots:
 	void SetGrassViewRange(int value);
 	void SetGroundCoverQty(int value);
 	void SetMaxLights(int value);
-	void SetRating(int value);
 	void SetRockViewRange(int value);
 	void SetShrubViewRange(int value);
 	void SetSkyBoxMipmap(int value);
