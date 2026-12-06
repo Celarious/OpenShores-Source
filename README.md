@@ -8,7 +8,9 @@ The original game was created by **David Hoeft (“Haxus”)**. David’s passio
 
 Support David by purchasing [Hazeron Starship on Steam](https://store.steampowered.com/app/2239520/Hazeron_Starship/), the official single-player version of the game.
 
-Shores of Hazeron is copyright © 2026 **Hazeron Freehold LLC**. See [LICENSE](LICENSE) for usage and distribution terms.
+Shores of Hazeron is copyright © 2026 **Hazeron Freehold LLC**. See [LICENSE](LICENSE) for usage and distribution terms. You can find the original source repository provided by David [here](https://github.com/Hazeron-Freehold-LLC/Shores-of-Hazeron).
+
+Please check out the main OpenShores server [here!](https://github.com/Open-Shores/OpenShoresMain)
 
 Original project notes: [README-legacy.md](README-legacy.md).
 
@@ -66,6 +68,11 @@ make win-client CONFIG=debug
 Output goes to `build/<platform>-<config>/`. Run clients from `bin/` and keep the runtime files beside them.
 
 ## Release packages
+
+Native macOS builds use `make mac-client` on a Mac with Qt 5.15, SDL2,
+CMake, Ninja, Python 3 and Apple's command-line developer tools installed.
+See [the Mac build guide](tools/macos/README.md) for packaging, output paths
+and connection testing. Linux and Windows build commands are unchanged.
 
 ```bash
 make linux-package   # Linux game and launcher archives
