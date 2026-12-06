@@ -219,7 +219,7 @@ INSERT INTO b_Commodity_Legacy (id,name,iconPath,modelPath,ammo1Type,combits,ins
 INSERT INTO b_Commodity_Legacy (id,name,iconPath,modelPath,ammo1Type,combits,insertHeight,sizewid,sizeht,wpn1Range,wpn1Effect1,wpn1Damage1,wpn1DamageMod1,wpn1Radius1,wt) VALUES (68,'Large Rocket Bl Thud',':data/c_RocketLg.png',':data/mRocketLg.3dsN',3,1,3.79999995,3,12,25000,8,751,249,100,280);
 INSERT INTO b_Commodity_Legacy (id,name,iconPath,modelPath,combits,insertHeight,upVectorX,upVectorZ,sizewid,sizeht,wt) VALUES (69,'Small Rocket Motor',':data/c_RocketMotorSm.png',':data/mRocketMotorSm.3dsN',1,0.150000006,1.0,0.0,1,6,25);
 INSERT INTO b_Commodity_Legacy (id,name,iconPath,modelPath) VALUES (70,'Commercial Ship',':data/c_CommercialShip.png',':data/mCommercialShip.3dsN');
-INSERT INTO b_Commodity_Legacy (id,name,iconPath,modelPath) VALUES (71,'Naval Ship',':data/c_NavalShip.png',':data/mNavalShip.3dsX');
+INSERT INTO b_Commodity_Legacy (id,name,iconPath,modelPath, armorModeAbsorbProjectile, armorModeBlockProjectile) VALUES (71,'Naval Ship',':data/c_NavalShip.png',':data/mNavalShip.3dsN', 35, 25);
 INSERT INTO b_Commodity_Legacy (id,name,iconPath,modelPath,armorEffectAbsorbCold,armorEffectAbsorbCrush,armorEffectAbsorbHeat,armorEffectAbsorbRadiation,armorEffectBlockCold,armorEffectBlockCrush,armorEffectBlockHeat,armorModeAbsorbArea,armorModeAbsorbContact,armorModeAbsorbProjectile,armorModeAbsorbPsionic,armorModeBlockArea,armorModeBlockContact,armorModeBlockProjectile,bitsWear,combits,newcond,sizewid,sizeht,wt) VALUES (72,'Environment Suit Helmet',':data/c_VacSuitHelmet.png',':data/mVacSuitHelmet.3dsN',1.0,1.0,1.0,1.0,1,1,1,2.0,2.0,2.0,1.0,1,1,1,16,8193,10,2,2,1);
 INSERT INTO b_Commodity_Legacy (id,name,iconPath,modelPath,combits,health,insertHeight,newcond,sizewid,sizeht,wt) VALUES (73,'Medical Kit',':data/c_MedKit.png',':data/mMedKit.3dsN',12417,20,0.899999976,2,2,2,1);
 INSERT INTO b_Commodity_Legacy (id,name,iconPath,modelPath,combits,food,insertHeight,newcond,sizewid,sizeht,wt) VALUES (74,'Spices',':data/c_Spices.png',':data/mSpices.3dsN',20483,10,0.400000006,2,1,1,1);
@@ -813,19 +813,19 @@ INSERT INTO b_ManufacturingProcess_Legacy (id,name,idc,idi,qty,labor,craft,isdef
 INSERT INTO b_ManufacturingComponent_Legacy (id,idmp,idc,consumed,ide) VALUES (1267,282,2,0,2);
 INSERT INTO b_ManufacturingComponent_Legacy (id,idmp,idc,consumed,ide) VALUES (1268,282,157,10,5);
 
-INSERT INTO b_ManufacturingProcess_Legacy (id,name,idc,idi,qty,labor,craft,isdefault,nat,techLevel,sourceOrder) VALUES (157,'Battle Ship',71,85,1,4,0,false,true,0,35);
+INSERT INTO b_ManufacturingProcess_Legacy (id,name,idc,idi,qty,labor,craft,isdefault,nat,techLevel,sourceOrder) VALUES (157,'Battle Ship',71,85,1,4,0,false,true,2,35);
 INSERT INTO b_ManufacturingComponent_Legacy (id,idmp,idc,consumed,ide) VALUES (754,157,2,0,2);
 INSERT INTO b_ManufacturingComponent_Legacy (id,idmp,idc,consumed,ide) VALUES (755,157,3,0,5);
 INSERT INTO b_ManufacturingComponent_Legacy (id,idmp,idc,consumed,ide) VALUES (756,157,124,0,5);
 INSERT INTO b_ManufacturingComponent_Legacy (id,idmp,idc,consumed,ide) VALUES (757,157,125,0,5);
 INSERT INTO b_ManufacturingComponent_Legacy (id,idmp,idc,consumed,ide) VALUES (758,157,129,0,5);
-INSERT INTO b_ManufacturingComponent_Legacy (id,idmp,idc,consumed,ide) VALUES (759,157,27,6,5);
-INSERT INTO b_ManufacturingComponent_Legacy (id,idmp,idc,consumed,ide) VALUES (760,157,48,20,5);
-INSERT INTO b_ManufacturingComponent_Legacy (id,idmp,idc,consumed,ide) VALUES (761,157,50,16,5);
-INSERT INTO b_ManufacturingComponent_Legacy (id,idmp,idc,consumed,ide) VALUES (762,157,51,45,5);
-INSERT INTO b_ManufacturingComponent_Legacy (id,idmp,idc,consumed,ide) VALUES (763,157,63,12,5);
-INSERT INTO b_ManufacturingComponent_Legacy (id,idmp,idc,consumed,ide) VALUES (764,157,79,16,5);
-INSERT INTO b_ManufacturingComponent_Legacy (id,idmp,idc,consumed,ide) VALUES (765,157,102,2,5);
+INSERT INTO b_ManufacturingComponent_Legacy (id,idmp,idc,consumed,ide) VALUES (759,157,27,500,5);
+INSERT INTO b_ManufacturingComponent_Legacy (id,idmp,idc,consumed,ide) VALUES (760,157,48,1000,5);
+INSERT INTO b_ManufacturingComponent_Legacy (id,idmp,idc,consumed,ide) VALUES (761,157,50,250,5);
+INSERT INTO b_ManufacturingComponent_Legacy (id,idmp,idc,consumed,ide) VALUES (762,157,51,1500,5);
+INSERT INTO b_ManufacturingComponent_Legacy (id,idmp,idc,consumed,ide) VALUES (763,157,63,500,5);
+INSERT INTO b_ManufacturingComponent_Legacy (id,idmp,idc,consumed,ide) VALUES (764,157,79,250,5);
+INSERT INTO b_ManufacturingComponent_Legacy (id,idmp,idc,consumed,ide) VALUES (765,157,102,150,5);
 INSERT INTO b_ManufacturingComponent_Legacy (id,idmp,idc,consumed,ide) VALUES (766,157,136,0,5);
 
 INSERT INTO b_ManufacturingProcess_Legacy (id,name,idc,idi,qty,labor,craft,isdefault,nat,techLevel,sourceOrder) VALUES (547,'Beacon',345,75,2,35,2,false,true,0,36);

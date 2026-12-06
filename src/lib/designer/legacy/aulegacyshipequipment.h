@@ -12,6 +12,7 @@ namespace Rendering
 // Resource-backed consoles, furniture and vehicles have a separate importer.
 bool EquipmentSupported(int detailType);
 void AppendEquipment(const Design& design, Mesh& mesh);
+Mesh BuildLadder(const QVector3D& top, float height);
 
 enum class DoorFrame
 {

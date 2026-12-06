@@ -30,6 +30,7 @@
 #include "dadesignbase.h"
 #include "dadesigner.h"
 #include "daitem.h"
+#include "damissile.h"
 #include "daperson.h"
 #include "dasc.h"
 #include "dasector.h"
@@ -855,7 +856,9 @@ void DaCreature::RxUpdate(QDataStream& fromServer, bool isFirstUpdate)
 
 	// If I am in a vehicle, insure my seat index is correct.
 	DaVehicle* vehicle = dynamic_cast<DaVehicle*>(Parent());
-	if(vehicle)
+	if(vehicle && vehicle->CommodityId() == CID_NavalShip && g_Au.IsLegacyGeneration())
+		m_SeatIndex = vehicle->ControlledTurret(*this) > 0 || vehicle->SeatAt(Location()) != 0 ? 1 : 0;
+	else if(vehicle)
 		m_SeatIndex = vehicle->SeatAt(Location());
 	else
 		m_SeatIndex = 0;
@@ -3267,12 +3270,13 @@ void DaCreature::SetupCamera(AuMatrix4x4& tCamera, double& rNearClip, double& rF
 	// of its neighboring sections, ugh.
 	rFarClip = DaWorldRingSection::MinimumSectionLength() * 2;
 	const DaVehicle* vehicle = dynamic_cast<const DaVehicle*>(parent);
-	AuMatrix4x4 tankSight;
-	if(vehicle && vehicle->IsTankGunnerSeat(VehicleSeatIndex()) && !IsBodyDyingOrDead() && !RemoteCameraId() &&
-		vehicle->TankTurretSightMatrix(Rotation().z, CurrentHeadTilt(), tankSight))
+	const int turret = vehicle ? vehicle->ControlledTurret(*this) : -1;
+	AuMatrix4x4 turretSight;
+	if(turret >= 0 && !IsBodyDyingOrDead() && !RemoteCameraId() &&
+		vehicle->VehicleTurretSightMatrix(turret, Rotation().z, CurrentHeadTilt(), turretSight))
 	{
 		rNearClip = .25;
-		tCamera = Transform().Inverse() * tankSight;
+		tCamera = Transform().Inverse() * turretSight;
 		return;
 	}
 
@@ -3873,9 +3877,10 @@ bool DaCreature::IsMonitoringDifferentSystem(const AuId& idSolarSystem) const
 DaAtom* DaCreature::SightTargetInSight(AuPoint& sightedLoc, unsigned int& sightedPart, bool& sightedShield) const
 {
 	const DaVehicle* vehicle = dynamic_cast<const DaVehicle*>(Parent());
-	if(vehicle && vehicle->IsTankGunnerSeat(VehicleSeatIndex()) && !IsBodyDyingOrDead() && !RemoteCameraId())
+	const int turret = vehicle ? vehicle->ControlledTurret(*this) : -1;
+	if(turret >= 0 && !IsBodyDyingOrDead() && !RemoteCameraId())
 	{
-		DaAtom* target = vehicle->TankSightTarget(Rotation().z, CurrentHeadTilt(), sightedLoc, sightedPart, sightedShield);
+		DaAtom* target = vehicle->TurretSightTarget(turret, Rotation().z, CurrentHeadTilt(), sightedLoc, sightedPart, sightedShield);
 		sightedLoc = Transform().UnProject(sightedLoc);
 		return target;
 	}
@@ -6203,10 +6208,9 @@ void DaCreature::FilterPostMoveVector(AuPoint& vector) const
 	{
 		if(MoveResultBlocked())
 			vector.z = 0;	// Eliminate gravity vector when blocked to help get free from the side of buildings.
-		else if(IsInSpacecraft())
+		else if(IsInSpacecraft() || IsAboveNavalDeck())
 		{
-			// Eliminate remaining gravity vector when touching the floor in a spacecraft. There are no hills to bounce down
-			// and the gravity vector causes a drop when entering a gravity well.
+			// A supported walker sheds the remaining downward velocity on a ship's deck.
 			if(!IsLadderPose())
 				vector.z = 0;
 		}
@@ -7239,10 +7243,15 @@ bool DaCreature::IsObstacle(const DaAtom* toWho) const
 		return false;
 	const DaItem* item = dynamic_cast<const DaItem*>(toWho);
 	if(item)
-		return item->IsActiveMissile() && !item->IsArmedBy(Id());	// Creatures block active missiles, unless launched by them.
+	{
+		const auto* missile = dynamic_cast<const DaMissile*>(item);
+		return item->IsActiveMissile() && !item->IsArmedBy(Id()) && !(missile && missile->IgnoresNavalFiringAtom(Id()));
+	}
 
 	// Creatures do not block other creatures.
 	if(dynamic_cast<const DaCreature*>(toWho))
+		return false;
+	if(DaVehicle::IgnoresAvatarImpact(toWho, this))
 		return false;
 	return true;
 }
@@ -7734,11 +7743,11 @@ void DaCreature::DismountCreature()
 	SetModified();
 }
 
-int DaCreature::MountVehicle(DaVehicle* vehicle)
+int DaCreature::MountVehicle(DaVehicle* vehicle, int requestedSeat)
 {
 	AuPoint seatLoc;
 	AuPose seatPose;
-	int seatIndex = vehicle->FindEmptySeat(seatLoc, seatPose);
+	int seatIndex = vehicle->FindEmptySeat(seatLoc, seatPose, requestedSeat);
 	if(seatIndex < 0)
 		return -1;												// All seats are occupied.
 
@@ -7759,7 +7768,7 @@ int DaCreature::MountVehicle(DaVehicle* vehicle)
 	AuTurretState tankAim;
 	if(vehicle->IsTankGunnerSeat(seatIndex))
 	{
-		tankAim = vehicle->TankTurretAim();
+		tankAim = vehicle->VehicleTurretAim();
 		t.RotateZ(tankAim.BaseRotation());
 	}
 
@@ -7784,11 +7793,20 @@ int DaCreature::MountVehicle(DaVehicle* vehicle)
 	return seatIndex;
 }
 
-int DaCreature::ForceMountVehicle(DaVehicle* vehicle)
+int DaCreature::ForceMountVehicle(DaVehicle* vehicle, bool navalGunner)
 {
 	AuPoint seatLoc;
 	AuPose seatPose;
-	int seatIndex = vehicle->FindEmptySeat(seatLoc, seatPose);
+	int seatIndex;
+	if(navalGunner)
+	{
+		// Reuse the passenger controls at the player's current feet, without a model station.
+		const AuPoint feet = Transform().Project(0, 0, -GroundHeightAboveCG());
+		seatLoc = Parent() == vehicle ? feet : vehicle->Transform().UnProject(feet);
+		seatPose = AuPose::Stand;
+		seatIndex = 1;
+	}
+	else seatIndex = vehicle->FindEmptySeat(seatLoc, seatPose);
 	if(seatIndex < 0)
 		return -1;												// All seats are occupied.
 
@@ -7809,7 +7827,7 @@ int DaCreature::ForceMountVehicle(DaVehicle* vehicle)
 	AuTurretState tankAim;
 	if(vehicle->IsTankGunnerSeat(seatIndex))
 	{
-		tankAim = vehicle->TankTurretAim();
+		tankAim = vehicle->VehicleTurretAim();
 		t.RotateZ(tankAim.BaseRotation());
 	}
 
@@ -7841,6 +7859,21 @@ bool DaCreature::DismountVehicle()
 	DaVehicle* vehicle = dynamic_cast<DaVehicle*>(Parent());
 	if(!vehicle)
 		return false;
+
+	// A naval gunner already occupies the point where they should resume walking.
+	if(vehicle->CommodityId() == CID_NavalShip && g_Au.IsLegacyGeneration() && VehicleSeatIndex() == 1)
+	{
+		const AuMatrix4x4 local = Transform();
+		vehicle->ReleaseNavalTurret(Id());
+		ChangePosAndOrient(AuAtomPos(vehicle->ParentId(), vehicle->Transform() * local));
+		SetVehicleSeatIndex(0);
+		SetVector(local.UnProjectVector(vehicle->Vector()));
+		SetInMotion();
+		InvalidateEnvironment();
+		SetModified();
+		TickTock();
+		return true;
+	}
 
 	// I am riding a vehicle. I must dismount it.
 	// Get vehicle extents box, in the space of the vehicle.
@@ -7913,10 +7946,12 @@ bool DaCreature::DismountVehicle()
 		offloc = vehicle->OffLoc(VehicleSeatIndex());		// Offload location for my seat, relative to vehicle.
 	}
 
-	if(vehicle->CommodityId() == CID_Tank || vehicle->CommodityId() == CID_MineMachinery)
- 		{
-			offloc = vehicle->OffLoc(VehicleSeatIndex());
- 		}
+	const bool navalShip = vehicle->CommodityId() == CID_NavalShip && g_Au.IsLegacyGeneration();
+	if(vehicle->CommodityId() == CID_Tank || vehicle->CommodityId() == CID_MineMachinery || navalShip)
+	{
+		offloc = vehicle->OffLoc(VehicleSeatIndex());
+		if(navalShip && (offloc.IsZero() || offloc.IsNaN())) return false;
+	}
 
 	// I must reparent to the parent of the vehicle for CheckCollision.
 	AuAtomPos posSave(Pos());								// Save my transform so I can restore it if I can't get out.
@@ -7964,6 +7999,7 @@ bool DaCreature::DismountVehicle()
 	// Inherit vehicle movement vector.
 	AuPoint vec = toff.UnProjectVector(vehicle->Vector());
 	SetVector(vec);
+	vehicle->ReleaseNavalTurret(Id());
 	SetVehicleSeatIndex(0);									// Clear current seat index.
 	SetInMotion();
 	InvalidateEnvironment();
@@ -8266,6 +8302,8 @@ bool DaCreature::IsSightTarget(const DaAtom* toWho) const
 	// Don't sight myself.
 	if(toWho == this)
 		return false;
+	const auto* missile = dynamic_cast<const DaMissile*>(toWho);
+	if(missile && missile->IgnoresNavalFiringAtom(Id())) return false;
 
 	// Creatures must not be a sight target to spacecraft or cities because they block shots by bay weapons and base weapons.
 	// DaCreature::IsSightTarget 0x2eaee0 also excludes the original city
@@ -9097,8 +9135,8 @@ void DaCreature::BodyPoseAdjustTransform(AuMatrix4x4& tBody) const
 bool DaCreature::TiltHeadTo(float angle)
 {
 	const DaVehicle* vehicle = dynamic_cast<const DaVehicle*>(Parent());
-	if(vehicle && vehicle->IsTankGunnerSeat(VehicleSeatIndex()))
-		angle = DaVehicle::TankGunElevation(angle);
+	if(vehicle && vehicle->ControlledTurret(*this) >= 0)
+		angle = DaVehicle::TurretElevation(angle);
 	// Constrain head tilt when in a top or bottom turret.
 	if(CurrentGeneralPose() == AuPose::ConsoleTurretBottom)
 	{
@@ -9523,10 +9561,11 @@ bool DaCreature::ConsoleScreenQuad(AuQuad& screen) const
 AuPoint DaCreature::SceneCameraLocation() const
 {
 	const DaVehicle* vehicle = dynamic_cast<const DaVehicle*>(Parent());
-	AuMatrix4x4 tankSight;
-	if(vehicle && vehicle->IsTankGunnerSeat(VehicleSeatIndex()) && !IsBodyDyingOrDead() && !RemoteCameraId() &&
-		vehicle->TankTurretSightMatrix(Rotation().z, CurrentHeadTilt(), tankSight))
-		return Transform().UnProject(tankSight.Translation());
+	const int turret = vehicle ? vehicle->ControlledTurret(*this) : -1;
+	AuMatrix4x4 turretSight;
+	if(turret >= 0 && !IsBodyDyingOrDead() && !RemoteCameraId() &&
+		vehicle->VehicleTurretSightMatrix(turret, Rotation().z, CurrentHeadTilt(), turretSight))
+		return Transform().UnProject(turretSight.Translation());
 	const AuPose pose = CurrentGeneralPose();
 	if(pose.IsTurret() && !pose.IsTurretIntegrated()
 		&& (IsLegacyTurretStation() || InDesignerNotPreview()))

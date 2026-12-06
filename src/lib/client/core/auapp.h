@@ -893,7 +893,7 @@ public:
 	void SendPosition(quint16 hasWhat, float headTilt, const AuAtomPos& pos, const AuPose pose[DpBody::PS_Count],
 			quint16 whichConsole, quint16 stationId, const AuPoint& vec, quint8 seatIndex, const AuAtomPos& parentPos,
 			const AuPose parentPose[DpBody::PS_Count], quint16 parentWhichConsole, quint16 parentStationId,
-			const AuPoint& parentVec);
+			const AuPoint& parentVec, const AuAtomPos& deckPose);
 
 	void SetAFK(bool afk);
 

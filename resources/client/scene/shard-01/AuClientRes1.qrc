@@ -358,6 +358,7 @@
 	<file>data/wt_Stun.png</file>
 	<file>data/wt_Suffocate.png</file>
 	<file>data/AlertCapture.png</file>
+	<file>data/NavalSelector.png</file>
 </qresource>
 <qresource prefix="/legacy/inventory">
 	<file alias="cs_InventoryBGMale.png">../../../runtime/legacy/inventory/cs_InventoryBGMale.png</file>

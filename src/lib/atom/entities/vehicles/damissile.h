@@ -17,6 +17,7 @@ class AUATOM_DLL DaMissile : public DaItem
 private:
 	quint32								m_EmpireId;				// Empire id who launched this missile.
 	bool								m_OwnerIgnored;			// True if owner atom is ignored in collision checks.
+	AuId								m_IgnoredGunner;		// Naval gunner at launch, even if they later dismount.
 	AuId								m_TargetId;				// Target when locked on. Non-null implies seeking missile.
 	AuPoint								m_TargetLoc;			// Location targetted on target atom, relative to target.
 
@@ -206,9 +207,15 @@ public:
 		DaItem::SetModified(notifyBits);
 	}
 
-	inline void SetOwnerIgnored(bool ownerIgnored)
+	inline void SetOwnerIgnored(bool ownerIgnored, const AuId& gunner = AuId())
 	{
 		m_OwnerIgnored = ownerIgnored;
+		m_IgnoredGunner = gunner;
+	}
+
+	bool IgnoresNavalFiringAtom(const AuId& id) const
+	{
+		return !m_IgnoredGunner.IsNull() && (m_IgnoredGunner == id || IsArmedBy(id));
 	}
 
 	virtual QString SpotDescription(quint32 spotterEmpire) const;

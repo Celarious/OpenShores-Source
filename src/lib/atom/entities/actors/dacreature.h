@@ -672,8 +672,8 @@ public:
 
 	// Mounts a vehicle for riding.
 	// Returns seat index on success, -1 on failure because all seats are occupied.
-	int MountVehicle(DaVehicle* vehicle);
-	int ForceMountVehicle(DaVehicle* vehicle);		// Result forced upon client.
+	int MountVehicle(DaVehicle* vehicle, int requestedSeat = -1);
+	int ForceMountVehicle(DaVehicle* vehicle, bool navalGunner = false);		// Result forced upon client.
 
 	inline AuPose MouthStationaryPose() const
 	{

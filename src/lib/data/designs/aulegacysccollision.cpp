@@ -716,7 +716,8 @@ public:
 	}
 
 	void RayNode(int id, const AuPoint& origin, const AuPoint& direction, double& distance,
-		AuPoint& normal, bool& stair, bool* boardingStep, const AuDoorStateHash* doorStates) const
+		AuPoint& normal, bool& stair, bool* boardingStep, const AuDoorStateHash* doorStates,
+		double minAbsDot = .5, double minDistance = -Skin, AuPoint* faceNormal = nullptr) const
 	{
 		const Node& node = nodes[id];
 		if(!node.bounds.IntersectsRay(origin, direction, distance)) return;
@@ -727,17 +728,18 @@ public:
 				const Triangle& triangle = triangles[index];
 				if(DoorOpen(triangle, doorStates)) continue;
 				const double divisor = triangle.normal.Dot(direction);
-				if(std::abs(divisor) < .5) continue;
+				if(std::abs(divisor) < minAbsDot) continue;
 				const double candidate = (triangle.a - origin).Dot(triangle.normal) / divisor;
-				if(candidate < -Skin || candidate > distance) continue;
+				if(candidate < minDistance || candidate > distance) continue;
 				if(!triangle.Contains(origin + direction * candidate)) continue;
 				distance = std::max(0.0, candidate); normal = divisor < 0 ? triangle.normal : -triangle.normal; stair = triangle.stair;
+				if(faceNormal) *faceNormal = triangle.normal;
 				if(boardingStep) *boardingStep = triangle.boardingStep;
 			}
 			return;
 		}
-		RayNode(node.left, origin, direction, distance, normal, stair, boardingStep, doorStates);
-		RayNode(node.right, origin, direction, distance, normal, stair, boardingStep, doorStates);
+		RayNode(node.left, origin, direction, distance, normal, stair, boardingStep, doorStates, minAbsDot, minDistance, faceNormal);
+		RayNode(node.right, origin, direction, distance, normal, stair, boardingStep, doorStates, minAbsDot, minDistance, faceNormal);
 	}
 
 	double Floor(const AuPoint& origin, const AuPoint& up, AuPoint& normal, bool& stair, bool* boardingStep,
@@ -963,6 +965,22 @@ bool CollisionWorld::IsBodyPathBlocked(const AuPoint& from, const AuPoint& to, c
 	const AuPoint displacement = to - from;
 	const double backoff = displacement.Length() > Skin ? Skin / displacement.Length() : 0;
 	hitLoc = from + displacement * std::max(0.0, fraction - backoff);
+	return true;
+}
+
+bool CollisionWorld::IntersectSightSegment(const AuPoint& from, const AuPoint& to, AuPoint& hitLoc,
+	AuPoint* faceNormal) const
+{
+	const AuPoint segment = to - from;
+	double distance = segment.Length();
+	if(!IsValid() || distance == 0 || !std::isfinite(distance)) return false;
+	const AuPoint direction = segment / distance;
+	AuPoint normal;
+	bool stair = false;
+	// Sight includes glancing hits and stops at the current closest target.
+	m_Impl->RayNode(0, from, direction, distance, normal, stair, nullptr, nullptr, 1e-12, 0., faceNormal);
+	if(normal.IsZero()) return false;
+	hitLoc = from + direction * distance;
 	return true;
 }
 

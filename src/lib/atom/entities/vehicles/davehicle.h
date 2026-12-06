@@ -24,6 +24,7 @@ class DaCreature;
 class DaLegacyCity;
 class DaNpc;
 class PsEngineTrail;
+namespace AuLegacyScGeometry { class CollisionWorld; }
 
 class AUATOM_DLL DaVehicle : public DaUnit  
 {
@@ -91,6 +92,8 @@ public:
 		CI_RequestLaunch,				// Requests launch from ship with space vehicle launcher.
 		CI_RequestRecovery,				// Requests recovery by nearby ship with space vehicle recovery system.
 		CI_ReleaseMotherShip,			// Release mothership assignment.
+		CI_OperateNavalDoor,
+		CI_SelectNavalTurret,
 	};
 
 	enum SWITCHES
@@ -148,7 +151,18 @@ private:
 	AuElapsedTimer						m_tmHitsChanged;
 
 	AuTurretState m_TankTurret;
-	AuElapsedTimer m_TankTurretChanged;
+	AuElapsedTimer m_TurretChanged;
+	struct NavalTurrets
+	{
+		AuId gunner;
+		quint8 selected = 0; // 1 through 3 while a gunner has control.
+		AuTurretState aim[3];
+	};
+	NavalTurrets m_NavalTurrets;
+	quint8 m_NavalOpenDoors = 0; // One bit per manually operated doorway, under m_VehicleLock.
+	quint16 SavedSwitches() const;
+	void LoadSwitches(quint16 switches);
+	void FilterNavalDoorMovement(const AuPoint& from, AuPoint& to, const AuPoint& bodyMin, const AuPoint& bodyMax) const;
 
 	// Ammunition
 	AuOrdnance							m_Gun;
@@ -170,12 +184,36 @@ private:
 
 	// OpenGL
 	mutable Au3dsGLSLModelInstance*		m_Model;
-	bool TankTurretMatrices(float baseRotation, float gunRotation, AuMatrix4x4& base, AuMatrix4x4& gun) const;
-	static AuPoint TankMuzzle(int barrel);
+	bool TurretMatrices(int turret, float baseRotation, float gunRotation, AuMatrix4x4& base, AuMatrix4x4& gun) const;
+	static AuPoint TurretMuzzle(int turret, int barrel);
 	static int LegacyTankGunRounds(COMMODITYID ordCID);
-	void TankTurretTransforms(QHash<QString, AuMatrix4x4>& transforms) const;
+	void VehicleTurretTransforms(QHash<QString, AuMatrix4x4>& transforms) const;
+	void NavalRadarTransform(QHash<QString, AuMatrix4x4>& transforms) const;
+	void RenderVehicleGeometry(const AuMatrix4x4& projection, AuAtomRenderInfo& ari, AuModelMatrixHash& rmod,
+			const DaPerson* sceneAtom, RENDERPASS pass);
 	PsEngineTrail*						m_pEngineTrail[MAX_VEHICLE_CONTRAILS];
 	AuGLVAO								m_WeaponVAO;			// Guns/Weapons icon.
+	QList<QPair<GLuint, AuGLVAO>> m_NavalLadderBatches;
+	struct NavalDoorPanel
+	{
+		AuGLVAO vao;
+		GLuint textures[3] = {};
+		int frame = -1;
+	};
+	QVector<NavalDoorPanel> m_NavalDoorPanels;
+	struct NavalModuleBatch
+	{
+		AuGLVAO vao;
+		GLuint texture = 0;
+		QVector<GLuint> effectFrames;
+	};
+	QVector<NavalModuleBatch> m_NavalModules;
+	void CreateNavalModules(AuAtomRenderInfo& ari);
+	qint64 m_NavalDoorTick = 0;
+	void CreateNavalDoorPanels(AuAtomRenderInfo& ari);
+	void RenderNavalDoorPanels(AuAtomRenderInfo& ari);
+	bool EnumNavalDoorPanels(const AuPoint& location, const AuMatrix4x4& model, AuQuadArray& panels, QVector<qint16>& ids) const;
+	void OperateNavalDoor(qint16 panelId, const DaPerson& person);
 
 public:
 	DaVehicle(COMMODITYID cid, quint8 quality);
@@ -205,7 +243,7 @@ public:
 	bool CanBdFetch(VEHICLE_SPOT_TYPE spotType, const DaBd* fetcher) const;
 
 	WEAPON_RACK CanLoadAmmunition(const AuItem& item) const;
-	bool LoadCityOrdnance(DaLegacyCity& city, const AuItem& item);
+	bool LoadCityOrdnance(DaLegacyCity& city, const AuItem* item = nullptr);
 	DaLegacyCity* OrdnanceCity() const;
 
 	// Returns true if any changes are made.
@@ -397,6 +435,7 @@ public:
 			break;
 		case CID_Tank:
 		case CID_Submarine:
+		case CID_NavalShip:
 			fuelMax = 100;
 			break;
 		case CID_SUV:
@@ -429,6 +468,7 @@ public:
 		case CID_MineMachinery:
 		case CID_Helicopter:
 		case CID_CommercialShip:
+		case CID_NavalShip:
 			return CID_Gasoline;
 		case CID_SailBoat:
 		default:
@@ -747,16 +787,19 @@ public:
 			const DaAtom*& targetAtom, double& targetRange, AuPoint& targetSysLoc) const;
 
 	// Returns index of empty seat that is found. -1 if no seats are empty.
-	int FindEmptySeat(AuPoint& seatLoc, AuPose& pose) const;
+	int FindEmptySeat(AuPoint& seatLoc, AuPose& pose, int requestedSeat = -1) const;
 
+	static bool UsesTurretGuns(COMMODITYID cid);
 	bool IsTankGunnerSeat(int seatIndex) const;
 	bool IsWeaponSeat(int seatIndex) const;
-	AuTurretState TankTurretAim() const;
-	static float TankGunElevation(float angle);
-	void PositionTankTurret(const DaCreature& gunner);
-	bool TankTurretSightMatrix(float baseRotation, float gunRotation, AuMatrix4x4& sight) const;
-	DaAtom* TankSightTarget(float baseRotation, float gunRotation, AuPoint& target, unsigned int& part, bool& shield) const;
-	const DaAtom* TankMissileTarget(const DaCreature& gunner, AuPoint& targetSystemLocation) const;
+	int ControlledTurret(const DaCreature& gunner) const;
+	void ReleaseNavalTurret(const AuId& gunner);
+	AuTurretState VehicleTurretAim(int turret = 0) const;
+	static float TurretElevation(float angle);
+	void PositionVehicleTurret(const DaCreature& gunner);
+	bool VehicleTurretSightMatrix(int turret, float baseRotation, float gunRotation, AuMatrix4x4& sight) const;
+	DaAtom* TurretSightTarget(int turret, float baseRotation, float gunRotation, AuPoint& target, unsigned int& part, bool& shield) const;
+	const DaAtom* TurretMissileTarget(const DaCreature& gunner, AuPoint& targetSystemLocation) const;
 
 	bool IsControlSeat(int seatIndex) const
 	{
@@ -778,6 +821,7 @@ public:
 		case CID_Helicopter:
 		case CID_SpaceTransport:
 		case CID_CommercialShip:
+		case CID_NavalShip:
 			return (seatIndex == 0) ? true : false;
 		case CID_SailBoat:
 			if(IsSeatOccupied(0, true))
@@ -927,6 +971,25 @@ public:
 			break;
 		case CID_Tank:
 			return LegacyTankGunRounds(ordCID);
+		case CID_NavalShip:
+			switch(ordCID)
+			{
+				case CID_HeavyArmsAmmoPi:
+				case CID_HeavyArmsAmmoPiRa:
+				case CID_HeavyArmsAmmoPiBl:
+				case CID_HeavyArmsAmmoPiAc:
+					return 1000;
+
+				case CID_LargeMissileBl:
+				case CID_LargeMissileBlBu:
+				case CID_LargeMissileSlPo:
+					return 50;
+
+				case CID_LargeRocketBl:
+				case CID_LargeRocketBlBu:
+				case CID_LargeRocketBuDi:
+					return 25;
+			}
 		case CID_SpaceFighter:
 			switch(ordCID)
 			{
@@ -1151,6 +1214,8 @@ public:
 			return 2500;
 		case CID_CommercialShip:
 			return 1000;
+		case CID_NavalShip:
+			return 10000;
 		default:
 			return 0;
 		}
@@ -1221,6 +1286,15 @@ public:
 	virtual float GroundHeightAboveCG() const;
 
 	virtual bool IsObstacle(const DaAtom* toWho) const;
+
+	// On-foot player contact on the Legacy naval ship exterior, in parent coordinates.
+	const AuLegacyScGeometry::CollisionWorld* NavalExteriorAt(const DaPerson& walker,
+		const AuPoint& parentLocation, const AuPoint* pathStart = nullptr) const;
+	bool FilterNavalExteriorMovement(const DaPerson& walker, const AuPoint& from, AuPoint& to,
+		const AuBox& roughBody) const;
+	bool FindNavalLadder(const DaPerson& walker, AuMatrix4x4& attachment) const;
+	static bool InNavalLadderWell(const AuPoint& local, double groundHeight, bool climbing);
+	static bool IgnoresAvatarImpact(const DaAtom* body, const DaAtom* collider);
 
 	inline AuId MotherShip() const
 	{
@@ -1368,6 +1442,7 @@ public:
 			break;
 
 		case CID_CommercialShip:
+		case CID_NavalShip:
 			return IsInVisibleWater() && (IsEngineOn() || fabs(ForwardSpeed()) > 1);
 
 		default:
@@ -1399,6 +1474,7 @@ public:
 		case CID_FarmMachinery:
 		case CID_MineMachinery:
 		case CID_CommercialShip:
+		case CID_NavalShip:
 			return true;
 		default:
 			return false;
@@ -1532,6 +1608,10 @@ public:
 			const DaAtom* sceneAtom) const;
 
 	virtual void EnumViewPanelControls(qint16 panelId, QList<AuControlButton>& controls, AuAtomRenderInfo& ari) const;
+	quint8 NavalOpenDoors() const;
+	bool IsNavalDoorPanel(qint16 panelId) const;
+	void SampleControlPanelInput(qint16 panelId, const AuPoint& panelLoc, DiControlInputArray& controls,
+			bool continuous) override;
 
 	virtual void ProcessControlInput(const DiControlInputArray &aActiveControls, DaPerson *pSceneAtom, const AuGearPos& gearPos,
 			qint8 chSelValue, CONTROL_CONTEXT cc, int msElapsed);
@@ -1638,6 +1718,10 @@ public:
 
 		case CID_CommercialShip:
 			return 5000.f * (float)PoundsPerKilogram();
+
+		case CID_NavalShip:
+			return 100000.f * (float)PoundsPerKilogram();
+
 		default:
 			break;
 		}

@@ -82,6 +82,7 @@ DaMissile::DaMissile(const DaMissile &c) : DaItem(c)
 {
 	m_EmpireId = c.m_EmpireId;
 	m_OwnerIgnored = c.m_OwnerIgnored;
+	m_IgnoredGunner = c.m_IgnoredGunner;
 	m_TargetLoc = c.m_TargetLoc;
 	m_TargetId = c.m_TargetId;
 
@@ -99,10 +100,14 @@ void DaMissile::TxUpdate(QDataStream& toClient, const AuTime& tmLastUpdate, cons
 	quint8 hasWhat = 0;
 	if(lastTx.IsNull())
 		hasWhat |= 0x01;
+	if(lastTx.IsNull() && !m_IgnoredGunner.IsNull())
+		hasWhat |= 0x02;
 	toClient << hasWhat;
 
 	if(hasWhat & 0x01)
 		toClient << m_EmpireId;	// For contrail color
+	if(hasWhat & 0x02)
+		toClient << m_IgnoredGunner;
 }
 
 // Receive updates to this atom from a server.
@@ -115,6 +120,11 @@ void DaMissile::RxUpdate(QDataStream& fromServer, bool isFirstUpdate)
 
 	if(hasWhat & 0x01)
 		fromServer >> m_EmpireId;
+	if(hasWhat & 0x02)
+	{
+		fromServer >> m_IgnoredGunner;
+		m_OwnerIgnored = true;
+	}
 }
 
 // Refresh data from valid counterpart.
@@ -124,6 +134,8 @@ bool DaMissile::Refresh(DaAtom* pAtom, AuAtomRenderInfo* ari)
 
 	const DaMissile* pA = (const DaMissile*)pAtom;
 	m_EmpireId = pA->m_EmpireId;
+	m_IgnoredGunner = pA->m_IgnoredGunner;
+	m_OwnerIgnored = pA->m_OwnerIgnored;
 
 	return false;
 }
@@ -554,7 +566,7 @@ void DaMissile::Tick(const AuElapsedTimer& last, const AuElapsedTimer& now)
 		for(DaAtomList::const_iterator pi = subs.cbegin(); pi != subs.cend(); pi++)
 		{
 			// Do not hit the atom that launched me.
-			if((*pi)->Is(aid))
+			if((*pi)->Is(aid) || (*pi)->Is(m_IgnoredGunner))
 				continue;
 
 			// Watch for hits on spacecraft, vehicles and buildings.
@@ -668,7 +680,8 @@ void DaMissile::operator>>(QDataStream& out) const
 {
 	DaItem::operator>>(out);
 	out << m_EmpireId;
-	out << m_OwnerIgnored;
+	out << quint8(!m_IgnoredGunner.IsNull() ? 2 : m_OwnerIgnored);
+	if(!m_IgnoredGunner.IsNull()) out << m_IgnoredGunner;
 	out << m_TargetId;
 	out << m_TargetLoc;
 
@@ -686,7 +699,11 @@ void DaMissile::operator<<(QDataStream& in)
 {
 	DaItem::operator<<(in);
 	in >> m_EmpireId;
-	in >> m_OwnerIgnored;
+	quint8 ignored = 0; // Existing streams contain only the owner boolean (0 or 1).
+	in >> ignored;
+	m_OwnerIgnored = ignored != 0;
+	m_IgnoredGunner = AuId();
+	if(ignored == 2) in >> m_IgnoredGunner;
 	in >> m_TargetId;
 	in >> m_TargetLoc;
 
@@ -1524,7 +1541,7 @@ DaAtom::COLLISION_TYPE DaMissile::CheckCollisionRelativeToAtom(DaAtom* pParent, 
 	AuId aid;
 	if(m_OwnerIgnored)
 		aid = ArmedBy();
-	if(!pParent->Is(aid) && pParent->IsPathBlocked(foldloc, fnuloc, hitLoc, hitNormal, this))
+	if(!pParent->Is(aid) && !pParent->Is(m_IgnoredGunner) && pParent->IsPathBlocked(foldloc, fnuloc, hitLoc, hitNormal, this))
 	{
 		hitLoc = Transform().UnProject(hitLoc);	// relative to me
 		return CT_HitParent;
@@ -1538,8 +1555,8 @@ DaAtom::COLLISION_TYPE DaMissile::CheckCollisionRelativeToAtom(DaAtom* pParent, 
 	for(DaAtomList::const_iterator it = subs.begin(); it != subs.end(); it++)
 	{
 		DaAtom* pAtom = *it;
-		if(Is(pAtom->Id()))
-			continue;	// Don't collide with myself.
+		if(Is(pAtom->Id()) || (!m_IgnoredGunner.IsNull() && (pAtom->Is(aid) || pAtom->Is(m_IgnoredGunner))))
+			continue;
 
 		// Check did atom "enter" a peer, e.g. through a doorway.
 		if(pAtom->CheckPeerJoin(foldloc, fnuloc, this))
@@ -1589,7 +1606,7 @@ DaAtom::COLLISION_TYPE DaMissile::CheckCollisionRelativeToAtom(DaAtom* pParent, 
 				DaAtom* parent = Parent();
 				DaAtom* hit = parent ?
 					parent->SightTarget(this, eyeLoc, Transform().Inverse(), 0, sightedLoc, sightedPart, sightedShield, 0) : 0;
-				if(hit && !hit->Is(aid))
+				if(hit && !hit->Is(aid) && !hit->Is(m_IgnoredGunner))
 				{
 					//qDebug() << "DaMissile::CheckCollisionRelativeToParent" << Id() << Name() << "hit" << hit->Id() <<
 						//hit->Name() << "hitLoc" << sightedLoc;

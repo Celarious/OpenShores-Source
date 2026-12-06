@@ -6,6 +6,7 @@
 
 #include "davehicle.h"
 //
+#include "au3dsglsl.h"
 #include "auatomrenderinfo.h"
 #include "aubox.h"
 #include "aucombat.h"
@@ -16,6 +17,9 @@
 #include "ausensorblip.h"
 #include "ausound.h"
 #include "auscparts.h"
+#include "aulegacysccollision.h"
+#include "aulegacyscgeometry.h"
+#include "aulegacyshipequipment.h"
 #include "daatomlist.h"
 #include "dabd.h"
 #include "dalegacycity.h"
@@ -199,7 +203,7 @@ const DiControlInput s_SUVDefaults[] =
 				Qt::NoModifier, DiControlInput::JT_None,
 				0,100,true),
 
-	DiControlInput(QObject::tr("Fire Guns"), QObject::tr("APC or Tank Gunner"),
+	DiControlInput(QObject::tr("Fire Guns"), QObject::tr("APC, Tank or Naval Ship Gunner"),
 				DaVehicle::CI_FireGun, Qt::Key_F, Qt::NoModifier,
 				DiControlInput::MT_ButtonLeft, Qt::NoModifier,
 				DiControlInput::JT_Button, 0, 100, true, false),
@@ -1276,7 +1280,9 @@ DaVehicle::DaVehicle(const DaVehicle &rhs) : DaUnit(rhs)
 	m_tmFuelChanged = rhs.m_tmFuelChanged;
 	m_tmHitsChanged = rhs.m_tmHitsChanged;
 	m_TankTurret = rhs.m_TankTurret;
-	m_TankTurretChanged = rhs.m_TankTurretChanged;
+	m_NavalTurrets = rhs.m_NavalTurrets;
+	m_NavalOpenDoors = rhs.m_NavalOpenDoors;
+	m_TurretChanged = rhs.m_TurretChanged;
 	m_tmLastBrake = rhs.m_tmLastBrake;
 	m_tmLastBrakeLV = rhs.m_tmLastBrakeLV;
 	m_tmLastPitchControl = rhs.m_tmLastPitchControl;
@@ -1321,7 +1327,9 @@ void DaVehicle::TxUpdate(QDataStream& toClient, const AuTime& tmLastUpdate, cons
 
 	// Start hasWhat with switches.
 	quint16 hasWhat = 0;
+	quint8 navalDoors = 0;
 	AuTurretState tankTurret;
+	NavalTurrets navalTurrets;
 	if(lastTx.IsNull())
 		hasWhat |= 0x0001;	// One time only stuff.
 	if(m_Throttle || m_ThrustLateral || m_ThrustLong || m_ThrustVertical)
@@ -1343,10 +1351,20 @@ void DaVehicle::TxUpdate(QDataStream& toClient, const AuTime& tmLastUpdate, cons
 	if(lastTx.IsNull() || m_MotherShipChg >= lastTx)
 		hasWhat |= 0x0100;
 	if(m_cid == CID_Tank && g_Au.IsLegacyGeneration() &&
-		(lastTx.IsNull() || m_TankTurretChanged >= lastTx))
+		(lastTx.IsNull() || m_TurretChanged >= lastTx))
 	{
 		hasWhat |= 0x0800;
 		tankTurret = m_TankTurret;
+	}
+	if(m_cid == CID_NavalShip && g_Au.IsLegacyGeneration() && (lastTx.IsNull() || m_TurretChanged >= lastTx))
+	{
+		hasWhat |= 0x2000;
+		navalTurrets = m_NavalTurrets;
+	}
+	if(m_cid == CID_NavalShip && m_NavalOpenDoors)
+	{
+		hasWhat |= 0x1000;
+		navalDoors = m_NavalOpenDoors;
 	}
 	m_VehicleLock.unlock();
 
@@ -1447,6 +1465,13 @@ void DaVehicle::TxUpdate(QDataStream& toClient, const AuTime& tmLastUpdate, cons
 	}
 	if(hasWhat & 0x0800)
 		toClient << tankTurret;
+	if(hasWhat & 0x1000)
+		toClient << navalDoors;
+	if(hasWhat & 0x2000)
+	{
+		toClient << navalTurrets.gunner << navalTurrets.selected;
+		for(const auto& aim : navalTurrets.aim) toClient << aim;
+	}
 }
 
 // Receive updates to this atom from a server.
@@ -1569,6 +1594,17 @@ void DaVehicle::RxUpdate(QDataStream& fromServer, bool isFirstUpdate)
 		QWriteLocker lock(&m_VehicleLock);
 		fromServer >> m_TankTurret;
 	}
+	if(m_cid == CID_NavalShip)
+	{
+		QWriteLocker lock(&m_VehicleLock);
+		m_NavalOpenDoors = 0;
+		if(hasWhat & 0x1000) fromServer >> m_NavalOpenDoors;
+		if(hasWhat & 0x2000)
+		{
+			fromServer >> m_NavalTurrets.gunner >> m_NavalTurrets.selected;
+			for(auto& aim : m_NavalTurrets.aim) fromServer >> aim;
+		}
+	}
 }
 
 // Refresh data from valid counterpart.
@@ -1597,6 +1633,8 @@ bool DaVehicle::Refresh(DaAtom* pAtom, AuAtomRenderInfo* ari)
 	m_MotherShip = pA->m_MotherShip;
 	m_MotherShipName = pA->m_MotherShipName;
 	m_TankTurret = pA->m_TankTurret;
+	m_NavalTurrets = pA->m_NavalTurrets;
+	m_NavalOpenDoors = pA->m_NavalOpenDoors;
 
 	// Only the brake bits are sent to the client, for braking sound effects.
 	m_wActions &= ~ACT_BrakeMask;					// Turn off all brake bits.
@@ -2017,6 +2055,7 @@ void DaVehicle::DecayMoveActions()
 	case CID_APC:
 	case CID_FarmMachinery:
 	case CID_CommercialShip:
+	case CID_NavalShip:
 		// Decay throttle after it has not been held for a bit.
 		// Lateral and vertical throttles are not used.
 		if(m_ThrustLong)
@@ -2667,7 +2706,10 @@ float DaVehicle::TurnRate() const
 			return 22.5f * DEG2RADf;
 		break;
 	case CID_CommercialShip:
-		return 30.f * DEG2RADf;	// CanTurn requires water.
+		return 30.f * DEG2RADf;
+	case CID_NavalShip:
+		return 5.f * DEG2RADf;
+		
 	default:
 		break;
 	}
@@ -2797,6 +2839,7 @@ double DaVehicle::OrientationSpeed() const
 	case CID_SpaceTransport:
 	case CID_Helicopter:
 	case CID_CommercialShip:
+	case CID_NavalShip:
 		return PI/4;
 
 	default:
@@ -2917,7 +2960,9 @@ bool DaVehicle::Orient(const AuPoint& atLoc, const AuPoint& terNormal)
 	else if(IsOnHardFloor() ||	// Prevents creeping on building floors.
 			/*IsOnMetal() ||*/
 			IsOnWoodFloor() ||	// Prevents creeping on building floors.
-			(IsInWater() && IsCGUnderWater() && Density() < DensityOfWater()))	// Sailboat u/water stops orienting to terrain.
+			(IsInWater() && IsCGUnderWater() && Density() < DensityOfWater()) ||	// Sailboat u/water stops orienting to terrain.
+			// IsOnGround() also accepts peer hits. A floating naval ship follows gravity.
+			(m_cid == CID_NavalShip && g_Au.IsLegacyGeneration() && OnGround() == OG_None))
 	{
 		// Orient level with gravity;
 		oriented = DaUnit::Orient(atLoc, ogn);
@@ -2949,41 +2994,74 @@ bool DaVehicle::Orient(const AuPoint& atLoc, const AuPoint& terNormal)
 	return true;
 }
 
+bool DaVehicle::UsesTurretGuns(COMMODITYID cid)
+{
+	return (cid == CID_Tank || cid == CID_NavalShip) && g_Au.IsLegacyGeneration();
+}
+
 bool DaVehicle::IsTankGunnerSeat(int seatIndex) const
 {
 	return g_Au.IsLegacyGeneration() && m_cid == CID_Tank && seatIndex == 1;
 }
 
+int DaVehicle::ControlledTurret(const DaCreature& gunner) const
+{
+	if(!UsesTurretGuns(m_cid) || gunner.Parent() != this) return -1;
+	if(m_cid == CID_Tank) return gunner.VehicleSeatIndex() == 1 ? 0 : -1;
+	if(!EmpireId() || gunner.EmpireId() != EmpireId()) return -1;
+	QReadLocker lock(&m_VehicleLock);
+	return m_NavalTurrets.gunner == gunner.Id() && m_NavalTurrets.selected >= 1 && m_NavalTurrets.selected <= 3
+		? int(m_NavalTurrets.selected) : -1;
+}
+
+void DaVehicle::ReleaseNavalTurret(const AuId& gunner)
+{
+	if(m_cid != CID_NavalShip) return;
+	QWriteLocker lock(&m_VehicleLock);
+	if(m_NavalTurrets.gunner != gunner) return;
+	m_NavalTurrets.gunner = AuId();
+	m_NavalTurrets.selected = 0;
+	m_TurretChanged.Set();
+	SetModified();
+}
+
 bool DaVehicle::IsWeaponSeat(int seatIndex) const
 {
-	if(g_Au.IsLegacyGeneration() && m_cid == CID_Tank)
-		return IsTankGunnerSeat(seatIndex);
+	if(UsesTurretGuns(m_cid))
+		return seatIndex == 1;
 	return IsControlSeat(seatIndex);
 }
 
-float DaVehicle::TankGunElevation(float angle)
+float DaVehicle::TurretElevation(float angle)
 {
 	return qBound(-10.f * DEG2RADf, angle, 60.f * DEG2RADf);
 }
 
-void DaVehicle::PositionTankTurret(const DaCreature& gunner)
+void DaVehicle::PositionVehicleTurret(const DaCreature& gunner)
 {
-	if(gunner.Parent() != this || !IsTankGunnerSeat(gunner.VehicleSeatIndex()) || gunner.IsBodyDyingOrDead())
-		return;
+	const int turret = ControlledTurret(gunner);
+	if(turret < 0 || gunner.IsBodyDyingOrDead()) return;
 	const float baseRotation = gunner.Rotation().z;
-	const float gunRotation = TankGunElevation(gunner.CurrentHeadTilt());
+	const float gunRotation = TurretElevation(gunner.CurrentHeadTilt());
 	QWriteLocker lock(&m_VehicleLock);
-	if(m_TankTurret.BaseRotation() != baseRotation || m_TankTurret.GunRotation() != gunRotation)
+	if(turret && (m_NavalTurrets.gunner != gunner.Id() || turret != m_NavalTurrets.selected)) return;
+	AuTurretState& aim = turret ? m_NavalTurrets.aim[turret - 1] : m_TankTurret;
+	if(aim.BaseRotation() != baseRotation || aim.GunRotation() != gunRotation)
 	{
-		m_TankTurret.SetBaseRotation(baseRotation);
-		m_TankTurret.SetGunRotation(gunRotation);
-		m_TankTurretChanged.Set();
+		aim.SetBaseRotation(baseRotation);
+		aim.SetGunRotation(gunRotation);
+		m_TurretChanged.Set();
 		SetModified();
 	}
 }
 
-AuTurretState DaVehicle::TankTurretAim() const
+AuTurretState DaVehicle::VehicleTurretAim(int turret) const
 {
+	if(turret >= 1 && turret <= 3)
+	{
+		QReadLocker lock(&m_VehicleLock);
+		if(turret != m_NavalTurrets.selected) return m_NavalTurrets.aim[turret - 1];
+	}
 	// Use the occupant's current pose on the client so server refreshes cannot
 	// pull the local gunner's visible barrels behind their camera movement.
 	if(g_Au.IsSceneApp())
@@ -2993,95 +3071,252 @@ AuTurretState DaVehicle::TankTurretAim() const
 		for(DaAtomList::const_iterator it = occupants.cbegin(); it != occupants.cend(); ++it)
 		{
 			const DaPerson* gunner = dynamic_cast<const DaPerson*>(*it);
-			if(gunner && IsTankGunnerSeat(gunner->VehicleSeatIndex()) &&
+			if(gunner && ControlledTurret(*gunner) == turret &&
 				!gunner->IsInvisibleOffLine() && !gunner->IsBodyDyingOrDead())
 			{
 				AuTurretState aim;
 				aim.SetBaseRotation(gunner->Rotation().z);
-				aim.SetGunRotation(TankGunElevation(gunner->CurrentHeadTilt()));
+				aim.SetGunRotation(TurretElevation(gunner->CurrentHeadTilt()));
 				return aim;
 			}
 		}
 	}
 	QReadLocker lock(&m_VehicleLock);
-	return m_TankTurret;
+	return turret >= 1 && turret <= 3 ? m_NavalTurrets.aim[turret - 1] : m_TankTurret;
 }
 
-bool DaVehicle::TankTurretMatrices(float baseRotation, float gunRotation, AuMatrix4x4& base, AuMatrix4x4& gun) const
+// Turret ring centers at the barrel collar height, measured in the naval model's feet.
+static AuPoint NavalTurretPivot(int turret)
 {
-	if(!g_Au.IsLegacyGeneration() || m_cid != CID_Tank || !m_Model) return false;
-	AuPoint basePivot, gunPivot;
-	if(!m_Model->ObjectOrigin(QStringLiteral("Swivel"), basePivot) ||
-		!m_Model->ObjectOrigin(QStringLiteral("Barrels"), gunPivot))
-		return false;
+	static const AuPoint pivots[] = {{0, 232, 34.71}, {0, 170, 44.79}, {0, -232, 29.28}};
+	return pivots[turret - 1];
+}
 
-	// This export has zero object origins. These attachment points are measured
-	// in its exported feet: the round swivel center and the barrel mounting collars.
-	// Future exports can provide the pivots directly through the object origins.
-	if(basePivot.IsFuzzyZero()) basePivot = AuPoint(0, -.25149, 6.854069);
-	if(gunPivot.IsFuzzyZero()) gunPivot = AuPoint(0, 3.085438, 6.854069);
+bool DaVehicle::TurretMatrices(int turret, float baseRotation, float gunRotation, AuMatrix4x4& base, AuMatrix4x4& gun) const
+{
+	if(!g_Au.IsLegacyGeneration() || !m_Model) return false;
+	AuPoint basePivot, gunPivot;
+	AuPoint gunAxis(1, 0, 0);
+	if(m_cid == CID_NavalShip && turret >= 1 && turret <= 3)
+	{
+		const double direction = turret == 3 ? -1. : 1.;
+		basePivot = NavalTurretPivot(turret);
+		gunPivot = basePivot + AuPoint(0, direction * 13.8, 0);
+		gunAxis.x = direction;
+	}
+	else if(m_cid == CID_Tank && turret == 0)
+	{
+		if(!m_Model->ObjectOrigin(QStringLiteral("Swivel"), basePivot) ||
+			!m_Model->ObjectOrigin(QStringLiteral("Barrels"), gunPivot))
+			return false;
+		// The tank export has zero origins. Use its measured swivel and collar centers.
+		if(basePivot.IsFuzzyZero()) basePivot = AuPoint(0, -.25149, 6.854069);
+		if(gunPivot.IsFuzzyZero()) gunPivot = AuPoint(0, 3.085438, 6.854069);
+	}
+	else return false;
 	AuScTurret::BaseRotationMatrix(basePivot, AuPoint(0, 0, 1), baseRotation, base);
 	AuScTurret::GunRotationMatrix(basePivot, AuPoint(0, 0, 1), baseRotation,
-		gunPivot, AuPoint(1, 0, 0), TankGunElevation(gunRotation), gun);
+		gunPivot, gunAxis, TurretElevation(gunRotation), gun);
 	return true;
 }
 
-bool DaVehicle::TankTurretSightMatrix(float baseRotation, float gunRotation, AuMatrix4x4& sight) const
+bool DaVehicle::VehicleTurretSightMatrix(int turret, float baseRotation, float gunRotation, AuMatrix4x4& sight) const
 {
 	AuMatrix4x4 base, gun;
-	if(!TankTurretMatrices(baseRotation, gunRotation, base, gun)) return false;
-	// Just over the barrels, about a quarter of their length from the collars.
+	if(!TurretMatrices(turret, baseRotation, gunRotation, base, gun)) return false;
+	// Place the eye above the centerline, partway along the barrels.
 	sight = gun;
-	sight.Translate(0, 8, 8.5);
+	if(turret)
+	{
+		const double direction = turret == 3 ? -1. : 1.;
+		sight.Translate(TurretMuzzle(turret, 1) + AuPoint(0, -direction * 30., 2.5));
+		if(turret == 3) sight.RotateZ(PI);
+	}
+	else sight.Translate(0, 8, 8.5);
 	sight.RotateX(PI / 2);
 	return true;
 }
 
-DaAtom* DaVehicle::TankSightTarget(float baseRotation, float gunRotation, AuPoint& target, unsigned int& part,
+DaAtom* DaVehicle::TurretSightTarget(int turret, float baseRotation, float gunRotation, AuPoint& target, unsigned int& part,
 	bool& shield) const
 {
 	AuMatrix4x4 sight;
-	if(!TankTurretSightMatrix(baseRotation, gunRotation, sight)) return 0;
+	if(!VehicleTurretSightMatrix(turret, baseRotation, gunRotation, sight)) return 0;
 	const AuPoint sightLoc = sight.Translation();
 	const AuPoint sightDir = sight.ProjectVector(AuPoint(0, 0, -1));
-	// Query from the actual sight, ignoring the tank and all of its occupants.
+	// Query from the sight, ignoring the vehicle and its occupants.
 	return DaAtom::SightTarget(target, part, shield, sightLoc, sightLoc + sightDir * c_CreatureSightRange);
 }
 
-AuPoint DaVehicle::TankMuzzle(int barrel)
+AuPoint DaVehicle::TurretMuzzle(int turret, int barrel)
 {
+	if(turret)
+		return NavalTurretPivot(turret) + AuPoint((barrel - 1) * 10., turret == 3 ? -60. : 60., 1.62);
 	// The current export has no weapon triangles. These are its two muzzle
 	// centers in feet, kept separate from the gunner's authored seat triangle.
 	return AuPoint((barrel & 1) ? 1.807912 : -1.807912, 20.388109, 6.854069);
 }
 
-const DaAtom* DaVehicle::TankMissileTarget(const DaCreature& gunner, AuPoint& targetSystemLocation) const
+const DaAtom* DaVehicle::TurretMissileTarget(const DaCreature& gunner, AuPoint& targetSystemLocation) const
 {
-	if(gunner.Parent() != this || !IsTankGunnerSeat(gunner.VehicleSeatIndex()) || gunner.IsBodyDyingOrDead()) return nullptr;
+	const int turret = ControlledTurret(gunner);
+	if(turret < 0 || gunner.IsBodyDyingOrDead()) return nullptr;
 	{
 		QReadLocker lock(&m_VehicleLock);
 		if(!m_Gun.IsMissile()) return nullptr;
 	}
 	const DaAtom* system = FindEnvironmentAtom();
 	AuMatrix4x4 sight;
-	if(!system || !TankTurretSightMatrix(gunner.Rotation().z, gunner.CurrentHeadTilt(), sight)) return nullptr;
+	if(!system || !VehicleTurretSightMatrix(turret, gunner.Rotation().z, gunner.CurrentHeadTilt(), sight)) return nullptr;
 	AuId worldId;
 	const int domain = GunnerDomain(worldId);
 	double distance = FeetPerOrbit();
 	// Same neutral/enemy and domain rules as the existing vehicle/turret locks.
-	// Both the HUD and paired launch use this selector and camera location.
+	// Both the HUD and the volley use this selector and camera location.
 	return system->FindClosestMissileTarget(Id(), domain, worldId, EmpireId(),
 		EnvTransform().Project(sight.Translation()), nullptr, targetSystemLocation, distance);
 }
 
-void DaVehicle::TankTurretTransforms(QHash<QString, AuMatrix4x4>& transforms) const
+void DaVehicle::VehicleTurretTransforms(QHash<QString, AuMatrix4x4>& transforms) const
 {
-	if(!g_Au.IsLegacyGeneration() || m_cid != CID_Tank) return;
-	const AuTurretState aim = TankTurretAim();
-	AuMatrix4x4 base, gun;
-	if(!TankTurretMatrices(aim.BaseRotation(), aim.GunRotation(), base, gun)) return;
-	transforms.insert(QStringLiteral("Swivel"), base);
-	transforms.insert(QStringLiteral("Barrels"), gun);
+	if(!UsesTurretGuns(m_cid)) return;
+	const bool naval = m_cid == CID_NavalShip;
+	for(int turret = naval ? 1 : 0; turret <= (naval ? 3 : 0); ++turret)
+	{
+		const AuTurretState aim = VehicleTurretAim(turret);
+		AuMatrix4x4 base, gun;
+		if(!TurretMatrices(turret, aim.BaseRotation(), aim.GunRotation(), base, gun)) continue;
+		transforms.insert(naval ? QStringLiteral("Turret%1").arg(turret) : QStringLiteral("Swivel"), base);
+		transforms.insert(naval ? QStringLiteral("Barrels%1").arg(turret) : QStringLiteral("Barrels"), gun);
+	}
+}
+
+void DaVehicle::NavalRadarTransform(QHash<QString, AuMatrix4x4>& transforms) const
+{
+	if(m_cid != CID_NavalShip || !g_Au.IsLegacyGeneration()) return;
+	const QString name = QStringLiteral("Radar");
+	AuPoint minimum, maximum;
+	if(!m_Model->UploadedBounds(minimum, maximum, name)) return;
+
+	// The rectangular antenna is centered over its spindle in the exported mesh.
+	const qint64 revolutionMs = 5000;
+	const qint64 phaseMs = AuElapsedTimer::Now().msecsSinceReference() % revolutionMs;
+	const float angle = 360. * DEG2RAD * phaseMs / revolutionMs;
+	AuScTurret::BaseRotationMatrix((minimum + maximum) * .5, AuPoint(0, 0, 1), angle, transforms[name]);
+}
+
+namespace
+{
+// Center of the 4 ft square shaft in mNavalShip_Collision, in hull coordinates.
+constexpr double navalShaftY = 87.03;
+constexpr double navalShaftBottom = 7.58;
+constexpr double navalShaftLanding = 73.29;
+constexpr double navalLadderTop = navalShaftLanding + 2.; // One rung above the bridge floor.
+}
+
+quint8 DaVehicle::NavalOpenDoors() const
+{
+	QReadLocker lock(&m_VehicleLock);
+	return m_NavalOpenDoors;
+}
+
+// The database switches column is a smallint. Its low five bits are vehicle switches.
+quint16 DaVehicle::SavedSwitches() const
+{
+	return m_cid == CID_NavalShip ? m_Switches | (NavalOpenDoors() << 5) : m_Switches;
+}
+
+void DaVehicle::LoadSwitches(quint16 switches)
+{
+	m_Switches = quint8(switches);
+	if(m_cid == CID_NavalShip)
+	{
+		m_Switches &= 0x1f;
+		QWriteLocker lock(&m_VehicleLock);
+		m_NavalOpenDoors = switches >> 5;
+	}
+}
+
+void DaVehicle::CreateNavalModules(AuAtomRenderInfo& ari)
+{
+	using namespace AuLegacyShip::Rendering;
+	struct Module
+	{
+		const char* markers[2];
+		quint8 detailType;
+		SURFACE_EFFECT effect;
+	};
+	static const Module modules[] = {
+		{{"Weapon01", nullptr}, 23, EFF_Weapon1},
+		{{"Pwr01", "Pwr02"}, 14, EFF_PowerPlant},
+		{{"Sensor01", "Sensor02"}, 16, EFF_Sensor},
+		{{"Drive01", "Drive02"}, 10, EFF_ManeuverDrive}
+	};
+	for(const auto& module : modules)
+	{
+		QVector<AuPoint> centers;
+		for(const char* marker : module.markers)
+		{
+			AuPoint minimum, maximum;
+			if(marker && m_Model->UploadedBounds(minimum, maximum, QString::fromLatin1(marker)))
+				centers.append((minimum + maximum) * .5);
+		}
+		if(centers.isEmpty()) continue;
+
+		AuLegacyShip::Detail detail;
+		detail.detailType = module.detailType;
+		AuLegacyShip::Design design;
+		design.details.append(detail);
+		Mesh mesh;
+		AppendEquipment(design, mesh);
+		const QVector3D center = (mesh.minimum + mesh.maximum) * .5f;
+		const AuPoint bottom(center.x(), center.y(), mesh.minimum.z());
+		for(const Batch& batch : mesh.batches)
+		{
+			AuLegacyScGeometry::TextureBinding binding;
+			binding.material = int(batch.material);
+			const QImage tile = AuLegacyScGeometry::OriginalTexture(binding);
+			if(tile.isNull()) continue;
+			NavalModuleBatch draw;
+			draw.texture = ari.re->CreateTextureFromBitmap(STATIC_TEXTURE_ID,
+				AuLegacyScGeometry::OriginalTextureKey(binding) + QStringLiteral("/mipmapped"),
+				tile, GL_LINEAR, GL_LINEAR, true, 0);
+			if(!draw.texture) continue;
+			ari.re->SetTextureAnisotropy(draw.texture);
+			for(int i = 0; i < batch.effectFrameCount; ++i)
+			{
+				// Maneuver-drive frames 12-15 are the running sequence (16-19 are hold).
+				const int frame = (batch.material == Material::GravityDrive ? 12 : batch.effectFirstFrame) + i;
+				draw.effectFrames.append(ari.re->CreateTextureFromBitmap(STATIC_TEXTURE_ID,
+					QStringLiteral("LegacyEffect/%1").arg(frame), AuLegacyScGeometry::OriginalEffectTexture(frame),
+					GL_LINEAR, GL_LINEAR, false, 1));
+			}
+			const SURFACE_EFFECT effect = draw.effectFrames.isEmpty() ? EFF_None : module.effect;
+			AuScTriRenderList triangles;
+			for(const AuPoint& marker : centers)
+				for(int i = 0; i + 2 < batch.vertices.size(); i += 3)
+				{
+					AuScPoint points[3];
+					for(int j = 0; j < 3; ++j)
+					{
+						const Vertex& v = batch.vertices.at(i + j);
+						const AuPoint position(v.position.x(), v.position.y(), v.position.z());
+						const AuPoint normal(v.normal.x(), v.normal.y(), v.normal.z());
+						const float u = v.uv.x(), t = v.uv.y();
+						points[j] = AuScPoint(marker + (position - bottom),
+							(.5f + u * (tile.width() - 1)) / tile.width(),
+							(.5f + t * (tile.height() - 1)) / tile.height(), normal);
+						const float effectHeight = batch.material == Material::Sensor ? 128.f : 32.f;
+						points[j].SetEffectCoord((.5f + u * 31.f) / 32.f, (.5f + t * (effectHeight - 1)) / effectHeight);
+					}
+					// Legacy equipment is wound counterclockwise. The scene uses clockwise front faces.
+					triangles.insert(effect, AuScTriRender(AuScTri(points[0], points[2], points[1]), 0,
+						QColor(0, 0, 0, 0), 0, 0, 0, 1, effect));
+				}
+			draw.vao.CreateForSc(*ari.re, triangles, GL_STATIC_DRAW, effect);
+			if(draw.vao.VAO()) m_NavalModules.append(draw);
+		}
+	}
 }
 
 void DaVehicle::CreateDeviceObjects(AuAtomRenderInfo& ari)
@@ -3200,6 +3435,49 @@ void DaVehicle::CreateDeviceObjects(AuAtomRenderInfo& ari)
 			m_pEngineTrail[0]->SetTextureID(texIdSmoke);
 		}
 	}
+	else if(m_cid == CID_NavalShip && g_Au.IsLegacyGeneration() && m_NavalLadderBatches.isEmpty())
+	{
+		using namespace AuLegacyShip::Rendering;
+		const Mesh mesh = BuildLadder(QVector3D(0, 0, navalLadderTop), navalLadderTop - navalShaftBottom);
+		for(const Batch& batch : mesh.batches)
+		{
+			AuLegacyScGeometry::TextureBinding binding;
+			binding.material = int(batch.material);
+			QImage tile = AuLegacyScGeometry::OriginalTexture(binding);
+			if(tile.isNull()) continue;
+			// Keep the middle six feet: three complete rungs, with half a rung spacing at each end.
+			const int margin = tile.height() / 8;
+			const int width = tile.width() - (batch.material == Material::Ladder ? 1 : 0); // Exclude the cyan atlas edge.
+			tile = tile.copy(0, margin, width, tile.height() - 2 * margin);
+			const GLuint texture = ari.re->CreateTextureFromBitmap(STATIC_TEXTURE_ID,
+				AuLegacyScGeometry::OriginalTextureKey(binding) + QStringLiteral("/navalLadder"), tile);
+			if(!texture) continue;
+			QList<AuTriTexNS> triangles;
+			for(int i = 0; i + 2 < batch.vertices.size(); i += 3)
+			{
+				AuPointTexNS points[3];
+				for(int j = 0; j < 3; ++j)
+				{
+					const Vertex& v = batch.vertices.at(i + j);
+					// Face the -Y wall. Repeat the six-foot tile at the original rung spacing.
+					points[j] = AuPointTexNS(v.position.y(), navalShaftY - v.position.x(), v.position.z(),
+						v.uv.x(), v.uv.y() * (8.f / 6.f), AuPoint(v.normal.y(), -v.normal.x(), v.normal.z()), 0);
+				}
+				triangles.append(AuTriTexNS(points[0], points[1], points[2]));
+				if(batch.twoSided)
+				{
+					for(auto& p : points) p.m_N = -p.m_N;
+					triangles.append(AuTriTexNS(points[2], points[1], points[0]));
+				}
+			}
+			m_NavalLadderBatches.append(qMakePair(texture, AuGLVAO()));
+			m_NavalLadderBatches.last().second.CreateForModelTexFog(*ari.re, triangles, GL_STATIC_DRAW);
+		}
+	}
+	if(m_cid == CID_NavalShip && g_Au.IsLegacyGeneration() && m_NavalDoorPanels.isEmpty())
+		CreateNavalDoorPanels(ari);
+	if(m_cid == CID_NavalShip && g_Au.IsLegacyGeneration() && m_Model && m_Model->HasGLModel() && m_NavalModules.isEmpty())
+		CreateNavalModules(ari);
 }
 
 void DaVehicle::DeleteDeviceObjects(AuAtomRenderInfo& ari)
@@ -3209,6 +3487,14 @@ void DaVehicle::DeleteDeviceObjects(AuAtomRenderInfo& ari)
 
 	if(m_WeaponVAO.VAO())
 		m_WeaponVAO.DeleteGL();
+	for(auto& batch : m_NavalLadderBatches)
+		if(batch.second.VAO()) batch.second.DeleteGL();
+	m_NavalLadderBatches.clear();
+	for(auto& panel : m_NavalDoorPanels)
+		if(panel.vao.VAO()) panel.vao.DeleteGL();
+	m_NavalDoorPanels.clear();
+	for(auto& batch : m_NavalModules) batch.vao.DeleteGL();
+	m_NavalModules.clear();
 
 	// OpenAL audio sources
 	for(int cs=0; cs<AS_MaxSources; cs++)
@@ -3242,7 +3528,10 @@ void DaVehicle::RenderSunShadowDepth(AuAtomRenderInfo& ari, AuModelMatrixHash& r
 		return;
 	if(!haveModel || !sp.Reaches(pv.x, pv.y, pv.z, reach))
 		return;
-	if(m_Model->RenderSunShadowDepth(rmod.Matrix(Id()), *ari.re))
+	Au3dsGLSLObjectTransforms objectTransforms;
+	if(m_cid == CID_NavalShip) VehicleTurretTransforms(objectTransforms);
+	NavalRadarTransform(objectTransforms);
+	if(m_Model->RenderSunShadowDepth(rmod.Matrix(Id()), *ari.re, objectTransforms))
 		sp.Drew();
 }
 
@@ -3268,27 +3557,33 @@ void DaVehicle::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtomRen
 		(*it)->RenderEnvironmentObject(projection, ari, rmod, sceneAtom, renderLast, pass, shadSc, shadScFog, shadScGlobe,
 				shadScGlobeFog, shadScRingworld, shadScRingworldFog);
 
+	// The sea is drawn after vehicles. Blend the naval windows over it in RenderLast.
+	const bool navalWindows = m_cid == CID_NavalShip && g_Au.IsLegacyGeneration()
+		&& m_Model->RenderGeometryInFrustum(projection, model, *ari.re);
 	// Trails and condition effects can reach the view while the vehicle itself is outside it.
-	if(m_pEngineTrail[0] || /*m_Shield ||*/ IsAnyConditionVisible() || IsSmoldering() || ForwardSpeed() > SpeedOfLight()*.9)
+	if(navalWindows || m_pEngineTrail[0] || /*m_Shield ||*/ IsAnyConditionVisible() || IsSmoldering()
+		|| ForwardSpeed() > SpeedOfLight()*.9)
 		renderLast.Insert(rmod, this);
 
-	bool geometryVisible = true;
+	RenderVehicleGeometry(projection, ari, rmod, sceneAtom, pass);
+	RenderAudioSources(sceneAtom, model, ari.al, ari.fade);
+	DaAtom::RenderEnvironmentObject(projection, ari, rmod, sceneAtom, renderLast, pass, shadSc, shadScFog, shadScGlobe,
+			shadScGlobeFog, shadScRingworld, shadScRingworldFog);
+}
+
+void DaVehicle::RenderVehicleGeometry(const AuMatrix4x4& projection, AuAtomRenderInfo& ari, AuModelMatrixHash& rmod,
+		const DaPerson* sceneAtom, RENDERPASS pass)
+{
 	// The shared model renderer tests its complete visual bounds. Collision
 	// extents deliberately exclude some decorative vehicle geometry.
 	if(!ari.re->FrustumCulling() && sceneAtom->Parent() != this)
 	{
 		const AuPoint& pv = rmod.ViewLoc(Id());
-		geometryVisible = pv.z < 0 || pv.Length2() <= 30*30;
-	}
-	if(!geometryVisible)
-	{
-		RenderAudioSources(sceneAtom, model, ari.al, ari.fade);
-		DaAtom::RenderEnvironmentObject(projection, ari, rmod, sceneAtom, renderLast, pass, shadSc, shadScFog, shadScGlobe,
-				shadScGlobeFog, shadScRingworld, shadScRingworldFog);
-		return;
+		if(pv.z >= 0 && pv.Length2() > 30*30) return;
 	}
 
 	// Get ambient lighting and fog values.
+	const AuMatrix4x4& model = rmod.Matrix(Id());
 	float ambientR, ambientG, ambientB, fogDensity, fogR, fogG, fogB;
 	bool sunsBlocked;
 	SceneRenderParameters(sceneAtom, ambientR, ambientG, ambientB, fogDensity, fogR, fogG, fogB, ari.IsViewTopDown(), sunsBlocked);
@@ -3300,9 +3595,65 @@ void DaVehicle::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtomRen
 		ari.re->DisableSuns(sunsDisabled);
 
 	// Render the 'lit' version of the model, if there is one. It tends to look more interesting.
+	using MaterialPass = Au3dsGLSLModelInstance::MaterialPass;
+	MaterialPass materialPass = MaterialPass::All;
 	Au3dsGLSLObjectTransforms objectTransforms;
-	TankTurretTransforms(objectTransforms);
+	if(pass == PASS_NearBlend)
+		materialPass = MaterialPass::Translucent;
+	else
+	{
+		if(m_cid == CID_NavalShip && g_Au.IsLegacyGeneration()) materialPass = MaterialPass::Opaque;
+		VehicleTurretTransforms(objectTransforms);
+		NavalRadarTransform(objectTransforms);
+	}
 	const Au3dsGLSLObjectTransforms* posedObjects = objectTransforms.isEmpty() ? nullptr : &objectTransforms;
+	if(pass != PASS_NearBlend
+		&& (!m_NavalLadderBatches.isEmpty() || !m_NavalDoorPanels.isEmpty() || !m_NavalModules.isEmpty())
+		&& m_Model->RenderGeometryInFrustum(projection, model, *ari.re))
+	{
+		auto& shader = ari.re->GLSL().ModelTexFogShader();
+		shader.Select(projection, *ari.re);
+		shader.SetModelView(model);
+		shader.SetAmbientLight(ambientR, ambientG, ambientB);
+		shader.SetAmbientLightUp(ambientUp.x, ambientUp.y, ambientUp.z);
+		shader.SetFog(fogDensity, fogR, fogG, fogB);
+		shader.SetGlowAlpha(0, 0, 0, 1);
+		for(const auto& batch : m_NavalLadderBatches)
+		{
+			if(!batch.second.VAO()) continue;
+			shader.SetTexture(batch.first);
+			batch.second.SelectGL();
+			batch.second.DrawGL();
+			batch.second.DeselectGL();
+		}
+		RenderNavalDoorPanels(ari);
+		shader.Deselect();
+		if(!m_NavalModules.isEmpty())
+		{
+			auto& sc = ari.re->GLSL().ScFogShader();
+			sc.Select(projection, *ari.re);
+			sc.SetModelView(model);
+			sc.SetAmbientLight(ambientR, ambientG, ambientB);
+			sc.SetAmbientLightUp(ambientUp);
+			sc.SetFog(fogDensity, fogR, fogG, fogB);
+			sc.SetGlowDiscard(0, 0, 0, .01f);
+			sc.SetVertAlpha(1);
+			sc.SetLegacySurface(0);
+			const qint64 tick = AuTime::CurrentMSecsSinceEpoch() / 100;
+			for(const NavalModuleBatch& batch : m_NavalModules)
+			{
+				if(!sc.IsVAOVisible(batch.vao)) continue;
+				const GLuint frame = batch.effectFrames.isEmpty() ? 0 : batch.effectFrames.at(tick % batch.effectFrames.size());
+				sc.SetSurfaceTexture(0, batch.texture);
+				sc.SetEffectTexture(frame, frame ? 2 : 0);
+				batch.vao.SelectGL();
+				batch.vao.DrawGL();
+				batch.vao.DeselectGL();
+			}
+			sc.SetEffectTexture(0, 0);
+			sc.Deselect();
+		}
+	}
 	if(IsInAtmosphere())
 	{
 		const DaWorld* world = FindParentPlanetInEnv();
@@ -3319,7 +3670,7 @@ void DaVehicle::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtomRen
 					shadowPanelSunAngles[sunIndex] = rsworld->ShadowPanelSunAngle(sun.m_ShadowAngle);
 				}
 				m_Model->RenderGLSLModelTexFogRingworld(projection, model, *ari.re, shadowPanelSunAngles, ambientR, ambientG,
-						ambientB, ambientUp, IsLightOn(), fogDensity, fogR, fogG, fogB, 1.f, posedObjects);
+						ambientB, ambientUp, IsLightOn(), fogDensity, fogR, fogG, fogB, 1.f, posedObjects, materialPass);
 			}
 			else
 			{
@@ -3330,7 +3681,7 @@ void DaVehicle::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtomRen
 				AuPoint globeP = m.UnProject(0,0,0);		// Globe's position relative to me.
 				globeP = model.Project(globeP);				// Globe's position in eye space.
 				m_Model->RenderGLSLModelTexFogGlobe(projection, model, *ari.re, globeP, ambientR, ambientG, ambientB,
-						ambientUp, IsLightOn(), fogDensity, fogR, fogG, fogB, 1.f, posedObjects);
+						ambientUp, IsLightOn(), fogDensity, fogR, fogG, fogB, 1.f, posedObjects, materialPass);
 			}
 		}
 	}
@@ -3338,7 +3689,7 @@ void DaVehicle::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtomRen
 	{
 		// Not inside atmosphere range of a world.
 		m_Model->RenderGLSLModelTex(projection, model, *ari.re, ambientR, ambientG, ambientB, ambientUp,
-			IsLightOn(), 1.f, true, posedObjects);
+			IsLightOn(), 1.f, true, posedObjects, materialPass);
 	}
 
 	// Restore suns that I disabled.
@@ -3377,19 +3728,14 @@ void DaVehicle::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtomRen
 		ari.re->glEnable(GL_CULL_FACE);
 	}
 	*/
-
-	// OpenAL audio sources
-	RenderAudioSources(sceneAtom, model, ari.al, ari.fade);
-
-	// Base atom class needs to render special effects.
-	DaAtom::RenderEnvironmentObject(projection, ari, rmod, sceneAtom, renderLast, pass, shadSc, shadScFog, shadScGlobe,
-			shadScGlobeFog, shadScRingworld, shadScRingworldFog);
 }
 
 void DaVehicle::RenderLast(const AuMatrix4x4& projection, AuAtomRenderInfo& ari, AuModelMatrixHash& rmod,
 		const DaPerson* sceneAtom, DaAtomList& shadSc, DaAtomList& shadScFog, DaAtomList& shadScGlobe, DaAtomList& shadScGlobeFog,
 		DaAtomList& shadScRingworld, DaAtomList& shadScRingworldFog)
 {
+	if(m_cid == CID_NavalShip && g_Au.IsLegacyGeneration() && m_Model && m_Model->HasGLModel())
+		RenderVehicleGeometry(projection, ari, rmod, sceneAtom, PASS_NearBlend);
 	DaAtom::RenderLast(projection, ari, rmod, sceneAtom, shadSc, shadScFog, shadScGlobe, shadScGlobeFog, shadScRingworld,
 			shadScRingworldFog);
 	const AuMatrix4x4& model = rmod.Matrix(Id());
@@ -3552,6 +3898,7 @@ void DaVehicle::RenderHud(float sightXpos, float sightYpos, int hudIntensity, Au
 		break;
 	case CID_SailBoat:
 	case CID_CommercialShip:
+	case CID_NavalShip:
 		// Throttle indicated with a sail.
 		if(m_cid == CID_SailBoat && ThrustLongitudinal())
 		{
@@ -3677,6 +4024,162 @@ bool DaVehicle::IsObstacle(const DaAtom* toWho) const
 	return true;	// Spacecraft are usually obstacles to movement.
 }
 
+namespace
+{
+AuLegacyShip::Rendering::Mesh NavalShipMesh(const QString& fileName)
+{
+	using namespace AuLegacyShip::Rendering;
+	Mesh mesh;
+	Au3dsGLSLModel model;
+	if(!model.Load(fileName))
+		return mesh;
+
+	for(const Au3dsGLSLObject& object : model.m_Objects)
+	{
+		Batch batch;
+		// The Legacy walking solver follows the slope of the authored main deck.
+		if(object.Name() == QStringLiteral("Deck"))
+			batch.material = Material::StairTread;
+		batch.vertices.reserve(3 * object.m_Faces.size());
+		for(const Au3dsGLSLFace& face : object.m_Faces)
+		{
+			for(int corner = 0; corner < 3; ++corner)
+			{
+				const int index = face.VertexIndex(corner);
+				if(index >= object.m_Vertices.size())
+				{
+					qWarning() << "Invalid naval ship vertex in" << fileName << object.Name();
+					return Mesh();
+				}
+				const AuPoint point = object.ModelPoint(object.m_Vertices.at(index));
+				batch.vertices << Vertex{QVector3D(point.x, point.y, point.z), {}, {}};
+			}
+		}
+		mesh.batches.append(batch);
+	}
+	return mesh;
+}
+}
+
+const AuLegacyScGeometry::CollisionWorld* DaVehicle::NavalExteriorAt(const DaPerson& walker,
+	const AuPoint& parentLocation, const AuPoint* pathStart) const
+{
+	if(m_cid != CID_NavalShip || !g_Au.IsLegacyGeneration() || !m_Model)
+		return nullptr;
+	const DaAtom* parent = Parent();
+	if(walker.Parent() != parent || !dynamic_cast<const DaWorldLL*>(parent)
+		|| walker.IsEthereal() || IsEthereal()) return nullptr;
+
+	const AuMatrix4x4 ship = Transform();
+	const AuPoint local = ship.UnProject(parentLocation);
+	const AuPoint start = pathStart ? ship.UnProject(*pathStart) : local;
+	AuPoint minimum, maximum;
+	m_Model->GetExtents(minimum, maximum);
+	// Include a body length outside the hull so the walker can clear the edge.
+	const double margin = 12.;
+	if(qMax(start.x, local.x) < minimum.x - margin || qMin(start.x, local.x) > maximum.x + margin
+		|| qMax(start.y, local.y) < minimum.y - margin || qMin(start.y, local.y) > maximum.y + margin)
+		return nullptr;
+	static const AuLegacyScGeometry::CollisionWorld exterior(NavalShipMesh(QStringLiteral(":/data/mNavalShip_Collision.3ds")));
+	return exterior.IsValid() ? &exterior : nullptr;
+}
+
+bool DaVehicle::FindNavalLadder(const DaPerson& walker, AuMatrix4x4& attachment) const
+{
+	const AuPoint location = walker.Location();
+	const auto* deck = NavalExteriorAt(walker, location);
+	if(!deck) return false;
+	const AuMatrix4x4 ship = Transform();
+	const AuPoint local = ship.UnProject(location);
+	const double feet = local.z - walker.GroundHeightAboveCG();
+	if(feet < navalShaftBottom - .5 || feet > navalLadderTop + 1.) return false;
+
+	// Stacked hatch sections share one axis and facing. The existing grab solver
+	// keeps the climber's height and checks the horizontal approach to the axis.
+	static const QVector<AuLegacyScGeometry::HatchLadder> ladders = []() -> QVector<AuLegacyScGeometry::HatchLadder> {
+		QVector<AuLegacyScGeometry::HatchLadder> sections;
+		for(double z = navalLadderTop; z > navalShaftBottom; z -= AuLegacyShip::DeckHeight)
+			sections.append(AuLegacyScGeometry::HatchLadder{AuPoint(0, navalShaftY, z), AuPoint(0, -1, 0)});
+		return sections;
+	}();
+	AuMatrix4x4 ladder;
+	if(!AuLegacyScGeometry::FindLadderToGrab(ladders, local, AuLegacyShip::DeckHeight, ladder,
+		[&](const AuPoint& from, const AuPoint& to) {
+			AuBox anatomy;
+			if(!walker.LegacyCollisionExtents(anatomy)) return true;
+			const AuPoint up = ship.UnProjectVector(walker.Transform().ProjectVector(walker.GravityNormal()));
+			const AuBox body = AuLegacyScGeometry::MovementBodyOffsets(anatomy, up);
+			AuPoint hit, normal;
+			return deck->IsBodyPathBlocked(from, to, body, hit, normal);
+		})) return false;
+	attachment = ship * ladder;
+	return true;
+}
+
+bool DaVehicle::InNavalLadderWell(const AuPoint& local, double groundHeight, bool climbing)
+{
+	if(std::abs(local.x) > 2. || std::abs(local.y - navalShaftY) > 2.) return false;
+	const double feet = local.z - groundHeight;
+	// At the upper opening a standing walker can step sideways off the ladder,
+	// just as a Legacy spacecraft walker can stand over an open hatch.
+	return feet >= (climbing ? navalShaftBottom - .5 : navalShaftLanding - .25)
+		&& feet <= (climbing ? navalLadderTop : navalShaftLanding) + 1.;
+}
+
+bool DaVehicle::FilterNavalExteriorMovement(const DaPerson& walker, const AuPoint& from, AuPoint& to,
+	const AuBox& roughBody) const
+{
+	if(m_cid != CID_NavalShip) return false;
+	const auto* deck = NavalExteriorAt(walker, to, &from);
+	if(!deck || !IsObstacle(&walker)) return false;
+
+	const AuMatrix4x4 ship = Transform();
+	const AuPoint up = ship.UnProjectVector(walker.Transform().ProjectVector(walker.GravityNormal()));
+	AuBox body(roughBody);
+	walker.LegacyCollisionExtents(body);
+	// The sweep and the environment query must put this posture's feet at the same height.
+	const double standingHeight = walker.GroundHeightAboveCG();
+	AuPoint minimum, maximum;
+	body.GetMinMax(minimum, maximum);
+	minimum.z = -standingHeight;
+	body.SetFromMinMax(minimum, maximum);
+	body = AuLegacyScGeometry::MovementBodyOffsets(body, up);
+	const bool climbing = walker.IsLadderPose();
+	const bool walking = !climbing && !walker.IsJumping() && !walker.IsFlying() && walker.IsTouchingGround();
+	AuPoint normal;
+	const AuPoint requested = ship.UnProject(to);
+	const AuPoint start = ship.UnProject(from);
+	AuPoint destination = requested;
+	if(climbing && destination.z > start.z && InNavalLadderWell(start, standingHeight, true))
+		destination.z = std::min(destination.z, navalLadderTop + standingHeight + 1./12.);
+	AuPoint resolved = deck->ResolveDestination(start, destination, body, up,
+		standingHeight, walking, normal);
+	// Cast from the walker toward the ship's side. In a room the first wall
+	// faces the walker. Inside solid hull the ray exits through a back face.
+	const double side = resolved.x < 0 ? -1. : 1.;
+	const AuPoint outside(side * m_Model->RoughRadius(), resolved.y, resolved.z);
+	AuPoint wall, faceNormal;
+	// The open shaft sees the outer hull between the basement ceiling and Level01,
+	// including when the walker drops through without holding the ladder.
+	if(!InNavalLadderWell(resolved, standingHeight, true)
+		&& deck->IntersectSightSegment(resolved, outside, wall, &faceNormal)
+		&& side * faceNormal.x > 0 && side * (wall.x - resolved.x) > .001)
+		resolved.x = wall.x + side * body.RoughRadius();
+
+	body.GetMinMax(minimum, maximum);
+	FilterNavalDoorMovement(start, resolved, minimum, maximum);
+	if(resolved.Distance2(requested) > 1e-18)
+		to = ship.Project(resolved);
+	return true;
+}
+
+bool DaVehicle::IgnoresAvatarImpact(const DaAtom* body, const DaAtom* collider)
+{
+	if(collider->AtomType() != ATOM_Avatar) return false;
+	const DaVehicle* vehicle = dynamic_cast<const DaVehicle*>(body);
+	return vehicle && vehicle->CommodityId() == CID_NavalShip && g_Au.IsLegacyGeneration();
+}
+
 // 'blips' is the sensor blip array that is accumulating the scan data. Locations are relative to the solar system.
 // 'scannerId' is the id of the atom who is performing the scan. Currently either a ship or a city.
 // 'scannerEmpire' is the empire id of the atom who is performing the scan.
@@ -3734,6 +4237,7 @@ void DaVehicle::SensorScan(AuSensorBlipList& blips, const AuPoint& scannerLoc, c
 	case CID_SailBoat:
 	case CID_Submarine:
 	case CID_CommercialShip:
+	case CID_NavalShip:
 		blips.Add(AuBlipBoat(CommodityId(), Quality(), IsNew(), EmpireId(), stance, Id(), EnvLocation()));
 		break;
 	case CID_AdvSpaceFighter:
@@ -3824,7 +4328,7 @@ void DaVehicle::Insert(QSqlDatabase& db) const
 	qa.addBindValue(m_ThrustLateral);
 	qa.addBindValue(m_ThrustLong);
 	qa.addBindValue(m_ThrustVertical);
-	qa.addBindValue(m_Switches);
+	qa.addBindValue(SavedSwitches());
 	qa.addBindValue(m_Fuel);
 	qa.addBindValue(m_Hits);
 	qa.addBindValue(m_Quality);
@@ -3919,7 +4423,7 @@ void DaVehicle::Update(QSqlDatabase& db) const
 	qa.addBindValue(m_ThrustLateral);
 	qa.addBindValue(m_ThrustLong);
 	qa.addBindValue(m_ThrustVertical);
-	qa.addBindValue(m_Switches);
+	qa.addBindValue(SavedSwitches());
 	qa.addBindValue(m_Fuel);
 	qa.addBindValue(m_Hits);
 
@@ -4067,7 +4571,7 @@ DaVehicle* DaVehicle::LoadSubatoms(AuEther& ether, QSqlDatabase& db, const AuId&
 			pnu->m_ThrustLateral = qa.value(qv++).toInt();
 			pnu->m_ThrustLong = qa.value(qv++).toInt();
 			pnu->m_ThrustVertical = qa.value(qv++).toInt();
-			pnu->m_Switches = qa.value(qv++).toInt();
+			pnu->LoadSwitches(qa.value(qv++).toUInt());
 			pnu->m_Fuel = qa.value(qv++).toInt();
 			pnu->m_Hits = qa.value(qv++).toInt();
 			pnu->m_Quality = qa.value(qv++).toInt();
@@ -4241,6 +4745,7 @@ int DaVehicle::EmptySeats() const
 	if(!m_Model)
 		return 0;
 	int seats = m_Model->SeatCount();
+	if(seats && m_cid == CID_NavalShip && g_Au.IsLegacyGeneration()) return IsSeatOccupied(0) ? 0 : 1;
 	if(seats)
 	{
 		DaAtomList subs;
@@ -4253,7 +4758,7 @@ int DaVehicle::EmptySeats() const
 	return seats;
 }
 
-int DaVehicle::FindEmptySeat(AuPoint& seatLoc, AuPose& pose) const
+int DaVehicle::FindEmptySeat(AuPoint& seatLoc, AuPose& pose, int requestedSeat) const
 {
 	if(!m_Model)
 		return -1;
@@ -4265,9 +4770,11 @@ int DaVehicle::FindEmptySeat(AuPoint& seatLoc, AuPose& pose) const
 	QList<int> occupiedSeats;
 	ListSeatsOccupied(occupiedSeats);
 
+	// Only the naval helm is a physical seat.
+	if(m_cid == CID_NavalShip && g_Au.IsLegacyGeneration()) seats = 1;
 	// Look for an empty seat index.
 	for(int seat=0; seat<seats; seat++)
-		if(!occupiedSeats.contains(seat))
+		if((requestedSeat < 0 || seat == requestedSeat) && !occupiedSeats.contains(seat))
 		{
 			// Seat location appears unoccupied.
 			seatLoc = m_Model->SeatLoc(seat);
@@ -4509,6 +5016,7 @@ void DaVehicle::ConfigureControls(const DiControlInputArray &aAllControls)
 	case CID_FarmMachinery:
 	case CID_MineMachinery:
 	case CID_CommercialShip:
+	case CID_NavalShip:
 		myControls = &s_SUVControls;
 		break;
 	}
@@ -4574,6 +5082,7 @@ void DaVehicle::RestoreDefaultControls()
 	case CID_FarmMachinery:
 	case CID_MineMachinery:
 	case CID_CommercialShip:
+	case CID_NavalShip:
 		s_SUVControls.clear();
 		for(int ic=0; ic<s_NumSUVDefaults; ic++)
 			s_SUVControls.append(s_SUVDefaults[ic]);
@@ -4642,6 +5151,7 @@ void DaVehicle::LoadControls() const
 	case CID_FarmMachinery:
 	case CID_MineMachinery:
 	case CID_CommercialShip:
+	case CID_NavalShip:
 		settingsSection = "Controls/SUV";
 		s_SUVControls.clear();
 		for(int ic=0; ic<s_NumSUVDefaults; ic++)
@@ -4696,6 +5206,7 @@ void DaVehicle::SaveControls() const
 	case CID_FarmMachinery:
 	case CID_MineMachinery:
 	case CID_CommercialShip:
+	case CID_NavalShip:
 		settingsSection = "Controls/SUV";
 		myControls = &s_SUVControls;
 		break;
@@ -4739,6 +5250,7 @@ void DaVehicle::EnumControlInputs(DiControlInputArray& aAllControls) const
 	case CID_FarmMachinery:
 	case CID_MineMachinery:
 	case CID_CommercialShip:
+	case CID_NavalShip:
 		myControls = &s_SUVControls;
 		break;
 	}
@@ -4750,7 +5262,11 @@ void DaVehicle::EnumControlInputs(DiControlInputArray& aAllControls) const
 
 	// Append my controls to the array.
 	for(DiControlInputArray::const_iterator ci = myControls->cbegin(); ci != myControls->cend(); ci++)
+	{
 		aAllControls.append(*ci);
+		if(m_cid == CID_NavalShip && ci->GetId() == CI_FireGun && g_Au.IsLegacyGeneration())
+			aAllControls.last().SetStreaming(false);
+	}
 }
 
 void DaVehicle::ProcessControlInput(const DiControlInputArray &aActiveControls, DaPerson* pSceneAtom, const AuGearPos& pos,
@@ -4802,7 +5318,7 @@ void DaVehicle::ProcessControlInput(const DiControlInputArray &aActiveControls, 
 			}
 			break;
 		case CI_FireWeapon:
-			if(cc != CONTROL_Client && weaponSeat && !IsTankGunnerSeat(seat) && !IsParalyzed())
+			if(cc != CONTROL_Client && weaponSeat && !IsTankGunnerSeat(seat) && m_cid != CID_NavalShip && !IsParalyzed())
 			{
 				if(FireWeapon(pSceneAtom))
 				{
@@ -4812,7 +5328,7 @@ void DaVehicle::ProcessControlInput(const DiControlInputArray &aActiveControls, 
 			}
 			break;
 		case CI_SelectWeapon:
-			if(cc != CONTROL_Client && weaponSeat && !IsTankGunnerSeat(seat))
+			if(cc != CONTROL_Client && weaponSeat && !IsTankGunnerSeat(seat) && m_cid != CID_NavalShip)
 			{
 				if(m_OrdSelect)
 					m_OrdSelect = 0;
@@ -4956,6 +5472,7 @@ void DaVehicle::ProcessControlInput(const DiControlInputArray &aActiveControls, 
 				case CID_FarmMachinery:
 				case CID_MineMachinery:
 				case CID_CommercialShip:
+				case CID_NavalShip:
 					if(m_Throttle < 10)
 					{
 						if(m_Throttle < 9)
@@ -5029,6 +5546,7 @@ void DaVehicle::ProcessControlInput(const DiControlInputArray &aActiveControls, 
 				case CID_FarmMachinery:
 				case CID_MineMachinery:
 				case CID_CommercialShip:
+				case CID_NavalShip:
 					if(m_Throttle > -9)
 						m_Throttle--;
 					break;
@@ -5115,6 +5633,7 @@ void DaVehicle::ProcessControlInput(const DiControlInputArray &aActiveControls, 
 				case CID_FarmMachinery:
 				case CID_MineMachinery:
 				case CID_CommercialShip:
+				case CID_NavalShip:
 					if(m_Throttle < -9)
 						m_Throttle = -9;
 					else if(m_Throttle > 10)
@@ -5184,6 +5703,7 @@ void DaVehicle::ProcessControlInput(const DiControlInputArray &aActiveControls, 
 				case CID_FarmMachinery:
 				case CID_MineMachinery:
 				case CID_CommercialShip:
+				case CID_NavalShip:
 					if(m_ThrustLong < 10)
 					{
 						if(m_ThrustLong < 9)
@@ -5226,6 +5746,7 @@ void DaVehicle::ProcessControlInput(const DiControlInputArray &aActiveControls, 
 				case CID_FarmMachinery:
 				case CID_MineMachinery:
 				case CID_CommercialShip:
+				case CID_NavalShip:
 					if(m_ThrustLong > -9)
 					{
 						m_ThrustLong--;
@@ -5496,6 +6017,7 @@ void DaVehicle::ProcessControlInput(const DiControlInputArray &aActiveControls, 
 				case CID_FarmMachinery:
 				case CID_MineMachinery:
 				case CID_CommercialShip:
+				case CID_NavalShip:
 					m_wActions |= ACT_Brake;
 					tt = true;
 					break;
@@ -5741,6 +6263,35 @@ void DaVehicle::ProcessControlInput(const DiControlInputArray &aActiveControls, 
 				pSceneAtom->TiltHeadTo(0);
 			}
 			break;
+		case CI_SelectNavalTurret:
+			if(cc != CONTROL_Client && m_cid == CID_NavalShip && g_Au.IsLegacyGeneration() &&
+				person->FriendlyNavalShipAboard() == this &&
+				ci.PanelId() >= 1 && ci.PanelId() <= 3)
+			{
+				QReadLocker read(&m_VehicleLock);
+				const AuId incumbent = m_NavalTurrets.gunner;
+				read.unlock();
+				if(!incumbent.IsNull() && incumbent != person->Id())
+				{
+					const auto* occupant = Ether() ? dynamic_cast<const DaPerson*>(Ether()->FindNormalAtom(incumbent)) : nullptr;
+					if(occupant && occupant->IsOnLine() && occupant->FriendlyNavalShipAboard() == this) break;
+				}
+				QWriteLocker lock(&m_VehicleLock);
+				if(m_NavalTurrets.gunner != incumbent) break;
+				m_NavalTurrets.selected = quint8(ci.PanelId());
+				m_NavalTurrets.gunner = person->Id();
+				m_TurretChanged.Set();
+				lock.unlock();
+				if(person->Parent() != this || seat != 1)
+				{
+					if(IsController(person->Id())) SetControlled(AuId());
+					person->ForceMountVehicle(this, true);
+				}
+			}
+			break;
+		case CI_OperateNavalDoor:
+			if(cc != CONTROL_Client) OperateNavalDoor(ci.PanelId(), *person);
+			break;
 		}
 	}
 	SetModified();
@@ -5754,7 +6305,7 @@ void DaVehicle::ChangeSeats(DaPerson* occupant, int fromSeat, int toSeat)
 {
 	if(!occupant)
 		return;
-	if(fromSeat == toSeat)
+	if(fromSeat == toSeat || (m_cid == CID_NavalShip && g_Au.IsLegacyGeneration()))
 		return;
 	if(fromSeat < 0 || toSeat < 0)
 		return;
@@ -5770,22 +6321,23 @@ void DaVehicle::ChangeSeats(DaPerson* occupant, int fromSeat, int toSeat)
 
 	AuPoint fromSeatLoc = m_Model->SeatLoc(fromSeat);
 	AuPoint toSeatLoc = m_Model->SeatLoc(toSeat);
-	// The commercial ship has a seated helm and two standing passenger stations.
-	if(m_cid == CID_CommercialShip && !IsValidSeatPose(toSeat, occupant->CurrentGeneralPose()))
+	// Match the occupant's pose to the destination station on surface ships.
+	if((m_cid == CID_CommercialShip || m_cid == CID_NavalShip) && !IsValidSeatPose(toSeat, occupant->CurrentGeneralPose()))
 	{
 		const float oldHeight = occupant->CGHeight();
 		occupant->SetGeneralPose(SeatPose(toSeat), false);
 		toSeatLoc.z += occupant->CGHeight() - oldHeight;
 	}
+	if(fromSeat == 1) ReleaseNavalTurret(occupant->Id());
 	if(IsTankGunnerSeat(fromSeat))
-		PositionTankTurret(*occupant);
+		PositionVehicleTurret(*occupant);
 	AuPoint moveVec = toSeatLoc - fromSeatLoc;
 	AuMatrix4x4 t;
 	t.Translate(moveVec);
 	t *= occupant->Transform();
 	if(IsTankGunnerSeat(toSeat))
 	{
-		const AuTurretState aim = TankTurretAim();
+		const AuTurretState aim = VehicleTurretAim();
 		t.LoadIdentity();
 		t.Translate(occupant->Location() + moveVec);
 		t.RotateZ(aim.BaseRotation());
@@ -5799,6 +6351,7 @@ void DaVehicle::ChangeSeats(DaPerson* occupant, int fromSeat, int toSeat)
 
 bool DaVehicle::IsValidSeatPose(int seatIndex, const AuPose& pose) const
 {
+	if(m_cid == CID_NavalShip && seatIndex == 1 && g_Au.IsLegacyGeneration()) return pose.Pose() == AuPose::Stand;
 	if(!m_Model)
 		return false;
 	int validPoses = m_Model->SeatPose(seatIndex);
@@ -5887,7 +6440,7 @@ void DaVehicle::RenderAudioSources(const DaPerson* sceneAtom, const AuMatrix4x4&
 				break;
 			engineSnd = SOUND_SUVIdle;
 			gain *= 2;	// sound file is quiet
-			if(m_cid != CID_CommercialShip && !IsFuzzyZero(vec.y))
+			if(!IsWaterVehicle() && !IsFuzzyZero(vec.y))
 			{
 				// Lots of transmission choices for this guy from 4 to 6 speeds.
 				// Last gearSpeed entry is "top" speed.
@@ -5908,6 +6461,12 @@ void DaVehicle::RenderAudioSources(const DaPerson* sceneAtom, const AuMatrix4x4&
 					pitch = 2.f;
 			}
 			break;
+		case CID_NavalShip:
+			if(!IsEngineOn())
+				break;
+			engineSnd = SOUND_Tank_Idle;
+			gain *= 2;
+		break;
 		case CID_Tank:
 			if(!IsEngineOn())
 				break;
@@ -6080,6 +6639,15 @@ void DaVehicle::RenderAudioSources(const DaPerson* sceneAtom, const AuMatrix4x4&
 	}
 
 	AuPoint epos = model.Translation();
+	if(m_cid == CID_NavalShip && engineSnd != SOUND_None && m_Model)
+	{
+		// Treat the hull as one extended sound source. Attenuation starts at its bounds.
+		AuPoint minimum, maximum;
+		m_Model->GetExtents(minimum, maximum);
+		const AuPoint listener = model.UnProject(0, 0, 0);
+		epos = model.Project(qBound(minimum.x, listener.x, maximum.x),
+			qBound(minimum.y, listener.y, maximum.y), qBound(minimum.z, listener.z, maximum.z));
+	}
 	SOUND_EFFECT cur = (SOUND_EFFECT)m_Sound[0];
 	al->Play(m_AudioVehicle[0], cur, engineSnd, epos.x, epos.y, epos.z, gain, pitch, true,
 			(float)AuSound::SoundReferenceDistance((SOUND_EFFECT)m_Sound[0]),
@@ -6115,6 +6683,7 @@ const double s_SUVAccel = VEHICLE_ACCELERATION(60, 10.5);
 const double s_TankAccel = VEHICLE_ACCELERATION(40, 12);
 const double s_MineMachineryAccel = VEHICLE_ACCELERATION(100, 10);
 const double s_CommercialShipAccel = VEHICLE_ACCELERATION(50, 15);
+const double s_NavalShipAccel = VEHICLE_ACCELERATION(25, 15);
 
 // Vehicle maximum speeds in feet per second. Some are limited by gearing.
 const double s_APCMaxSpeed = 120. * 5280./3600.;
@@ -6136,6 +6705,7 @@ const double s_MineMachineryMaxSpeed = 25. * 5280./3600.;
 const double s_MineMachineryMaxSpeedInWater = s_FarmMachineryMaxSpeed/5.;
 const double s_MineMachineryMaxSpeedUnderWater = 2. * 5280./3600.;
 const double s_CommercialShipMaxSpeed = 50. * 5280./3600.;
+const double s_NavalShipMaxSpeed = 75. * 5280./3600.;
 
 // Nominal Friction Force
 // Friction force in ideal movement environment for vehicle.
@@ -6155,6 +6725,7 @@ const double s_SUVFric = 5;
 const double s_TankFric = 5;
 const double s_MineMachineryFric = 5;
 const double s_CommercialShipFric = 1;
+const double s_NavalShipFric = 5;
 
 // Drag Force in a fluid.
 //
@@ -6208,6 +6779,8 @@ float DaVehicle::DragCoefficient() const
 		return DRAG_COEFFICIENT((float)s_MineMachineryAccel, (float)s_MineMachineryFric, .05f, 55,	(float)s_MineMachineryMaxSpeed*4);
 	case CID_CommercialShip:
 		return DRAG_COEFFICIENT(s_CommercialShipAccel, s_CommercialShipFric, .5, CrossSectionalArea().y, s_CommercialShipMaxSpeed);
+	case CID_NavalShip:
+		return DRAG_COEFFICIENT(s_NavalShipAccel, s_NavalShipFric, .5, CrossSectionalArea().y, s_NavalShipMaxSpeed);
 	default:
 		return DaAtom::DragCoefficient();
 	}
@@ -6241,7 +6814,9 @@ AuPoint DaVehicle::CrossSectionalArea() const
 	case CID_MineMachinery:
 		return AuPoint(208,55,153);
 	case CID_CommercialShip:
-		return AuPoint(556,188,709);	// Projected areas of the Hull mesh in square feet.
+		return AuPoint(556,188,709);
+	case CID_NavalShip:
+		return AuPoint(66050,9640,82280);	// Model silhouettes in square feet: side, bow, plan.
 	default:
 		return DaAtom::CrossSectionalArea();
 	}
@@ -6761,6 +7336,14 @@ AuPoint DaVehicle::Acceleration() const
 			accel.y = s_CommercialShipAccel * engineThrust[abs(throttle)] * (throttle < 0 ? -1 : 1);
 		}
 		break;
+	case CID_NavalShip:
+	if(IsEngineOn() && IsInVisibleWater() && !brake)
+	{
+		const int throttle = ThrustLongitudinal();
+		accel.y = s_NavalShipAccel * engineThrust[abs(throttle)] * (throttle < 0 ? -1 : 1);
+	}
+	break;
+	
 	default:
 		break;
 	}
@@ -6942,8 +7525,8 @@ AuPoint DaVehicle::Friction() const
 		// Add drag induced by sliding across the terrain.
 		if(WaterDepth() > 3.f/12.f)
 		{
-			fricFwd = m_cid == CID_CommercialShip ? s_CommercialShipFric : s_SailBoatFric;
-			if(m_cid == CID_CommercialShip && brake)
+			fricFwd = m_cid == CID_SailBoat ? s_SailBoatFric : s_CommercialShipFric;
+			if(m_cid != CID_SailBoat && brake)
 				fricFwd += 10;
 			fricLat = 10;
 			fricVrt = 40;
@@ -6993,6 +7576,71 @@ AuPoint DaVehicle::Friction() const
 				// friction to that of the boat's normal water environ.
 				if(m_cid == CID_SailBoat && ThrustLongitudinal() && fabs(vec.y) < 2)
 					fricFwd = s_SailBoatFric;
+				break;
+			}
+		}
+		break;
+	case CID_NavalShip:
+		// Add drag induced by sliding across the terrain and also braking.
+		if(WaterDepth() > 3.f/12.f)
+		{
+			fricFwd = s_NavalShipFric;
+			fricLat = s_NavalShipFric;
+			fricVrt = s_NavalShipFric;
+			if(brake)
+				fricFwd += 10;
+			if(brakeLateral)
+				fricLat += 15;
+			if(brakeVertical && IsCGSubmerged())
+				fricVrt += 5;
+
+			switch(OnGround())
+			{
+			case OG_None:
+			case OG_WaterSoundOnly:	// Never returned by OnGround().
+				break;
+			case OG_Forest:
+			case OG_Snow:
+			case OG_HardFloor:
+			case OG_Metal:
+			case OG_Pavement:
+			case OG_WoodFloor:
+			case OG_Rock:
+			case OG_Sand:
+			case OG_Savanna:
+				fricFwd += 1;
+				fricLat += 2;
+				break;
+			}
+		}
+		else
+		{
+			// Not in the water.
+			switch(OnGround())
+			{
+			case OG_None:
+			case OG_WaterSoundOnly:	// Never returned by OnGround().
+				break;
+			case OG_Forest:
+			case OG_Snow:
+			case OG_HardFloor:
+			case OG_Metal:
+			case OG_Pavement:
+			case OG_WoodFloor:
+			case OG_Rock:
+			case OG_Sand:
+			case OG_Savanna:
+				fricFwd = 100;
+				fricLat = 100;
+				fricVrt = 5;
+
+				if(IsEngineOn() && ThrustLongitudinal() && fabs(vec.y) < 2)
+					fricFwd = s_NavalShipFric;
+
+				if(brake)
+					fricFwd += 10;
+				if(brakeLateral)
+					fricLat += 15;
 				break;
 			}
 		}
@@ -7865,7 +8513,31 @@ AuPoint DaVehicle::Friction() const
 void DaVehicle::GetRenderLightsRecursive(const DaPerson& person, const AuMatrix4x4& model, QList<AuGLSun>& suns,
 		QList<AuGLLight>& lights) const
 {
-	if(IsLightOn() && m_Model)
+	const bool lightsOn = IsLightOn() && m_Model;
+	if(lightsOn && m_cid == CID_NavalShip && g_Au.IsLegacyGeneration())
+	{
+		// Let the renderer choose the closest fixtures when light slots are limited.
+		const auto cabinLamp = [&](const AuPoint& position, float radius, const QColor& color) {
+			lights.append(AuGLLight(Id(), AuGLLight::Vehicle, .045f, 1.f / (radius * radius),
+				color, model.Project(position)));
+		};
+		cabinLamp(AuPoint(0, 94, 71), 16.f, QColor(160, 141, 119)); // Bridge
+		cabinLamp(AuPoint(0, 94, 81), 14.f, AuGLLight::ColorHalogen()); // Observation deck
+		cabinLamp(AuPoint(0, navalShaftY, (navalShaftBottom + navalShaftLanding) * .5),
+			32.f, AuGLLight::ColorHalogen());
+		cabinLamp(AuPoint(0, 94, 29.5), 28.f, AuGLLight::ColorHalogen()); // Lobby
+		cabinLamp(AuPoint(23.7, 35.7, 15), 28.f, AuGLLight::ColorHalogen()); // Basement equipment room
+
+		// Aim a wide floodlight out and down from each mast along its deck.
+		const float deckRadius = 360.f;
+		const auto deckFlood = [&](const AuPoint& position, const AuPoint& direction) {
+			lights.append(AuGLLight(Id(), AuGLLight::Vehicle, .001f, 1.f / (deckRadius * deckRadius),
+				AuGLLight::ColorHalogen(), model.Project(position), .5f, .866f, model.ProjectVector(direction)));
+		};
+		deckFlood(AuPoint(0, 96, 110), AuPoint(0, .96, -.28));
+		deckFlood(AuPoint(0, -61, 97), AuPoint(0, -.96, -.28));
+	}
+	else if(lightsOn)
 	{
 		// My light is on.
 		AuGLLight::ROLE lightRole = Is(person.ParentId()) ? AuGLLight::SceneVehicle : AuGLLight::Vehicle;
@@ -8002,7 +8674,9 @@ void DaVehicle::GetRenderLightsRecursive(const DaPerson& person, const AuMatrix4
 void DaVehicle::EnumControlPanels(AuQuadArray &aControlPanels, const AuMatrix4x4 &tModel, QVector<qint16>& idPanels,
 		const DaAtom* sceneAtom) const
 {
-	Q_UNUSED(sceneAtom);
+	if(m_cid == CID_NavalShip && g_Au.IsLegacyGeneration() && sceneAtom && sceneAtom->Parent() == Parent()
+		&& EnumNavalDoorPanels(Transform().UnProject(sceneAtom->Location()), tModel, aControlPanels, idPanels))
+		return; // The generic vehicle box would mask the doorway.
 	AuBox fExt;
 	RoughExtents(fExt);
 	fExt.Transform(tModel);
@@ -8077,7 +8751,8 @@ float DaVehicle::Density() const
 	case CID_Tank:
 		return Mass(m_cid)/(2.f*(float)CubicFeetPerCubicMeter());	
 	case CID_CommercialShip:
-		return Mass(m_cid) / 4234.f;	// Enclosed volume of the Hull mesh in cubic feet.
+	case CID_NavalShip:
+		return Mass(m_cid) / 4234.f;	// Commercial ship hull volume in cubic feet, shared for now.
 	default:
 		return (float)DensityOfWater();
 	}
@@ -8550,9 +9225,15 @@ void DaVehicle::RenderBodyStats(float left, float bottom, float wid, float ht, b
 	}
 
 	// Calculate individual bar sizes based on two horizontal bars. I might actually draw 3 of them.
+	const bool navalTarget = isTarget && m_cid == CID_NavalShip;
 	const float barwid = wid;
 	const float barspacing = .005f * g_Au.BodyStatSize()/100.f;
-	const float barht = (ht - barspacing)/2;
+	const float barht = navalTarget ? ht * .75f : (ht - barspacing)/2;
+	if(navalTarget)
+	{
+		left = 0;
+		bottom = 1.f - barht - .01f;
+	}
 
 	// Calculate square icon size.
 	const float size = 64.f/1024.f * (float)g_Au.BodyStatSize()/100.f;
@@ -8624,10 +9305,24 @@ void DaVehicle::RenderBodyStats(float left, float bottom, float wid, float ht, b
 
 		if(isTarget)
 		{
-			// Political stance indicator.
 			QColor col = PoliticalStanceColor(stance, IsCivilian());
-			float stanceleft = left - barht * 2.f;
-			ari.RenderItemEffect(IE_PoliticalStance, stanceleft, valbot, barht, col.redF(), col.greenF(), col.blueF(), 1);
+			if(navalTarget)
+			{
+				const float iconLeft = left - barht * 1.5f;
+				ari.RenderSystemIcon(SYS_Hull, iconLeft, valbot, barht, 1,1,1,1);
+				const QRect rect = ari.glw->rect();
+				const float nameLeft = (iconLeft + ((left - iconLeft) + barwid)/2.f) * AuGLEffects::WindowAspectRatio(rect);
+				const float nameBottom = valbot - barspacing;
+				const int x = rect.width()/2 + int(nameLeft * float(rect.width())/2.f);
+				const int y = rect.height()/2 - int(nameBottom * float(rect.height())/2.f);
+				const QString name = AssignedName();
+				ari.RenderText(x, y, name.isEmpty() ? Name() : name, col, Qt::AlignHCenter | Qt::AlignTop);
+			}
+			else
+			{
+				float stanceleft = left - barht * 2.f;
+				ari.RenderItemEffect(IE_PoliticalStance, stanceleft, valbot, barht, col.redF(), col.greenF(), col.blueF(), 1);
+			}
 		}
 
 		valbot += barspacing + barht;
@@ -8818,9 +9513,9 @@ void DaVehicle::RenderBodyStats(float left, float bottom, float wid, float ht, b
 	}
 
 	// Locked-on Blip
-	const bool tankGunnerHud = sceneAtom && sceneAtom->Parent() == this && IsTankGunnerSeat(sceneAtom->VehicleSeatIndex())
+	const bool gunnerHud = sceneAtom && sceneAtom->Parent() == this && ControlledTurret(*sceneAtom) >= 0
 		&& !sceneAtom->IsBodyDyingOrDead() && !sceneAtom->RemoteCameraId() && !ari.IsViewTopDown();
-	if(tankGunnerHud || (!IsInSpacecraft() && (IsEngineOn() || IsLightOn())))
+	if(gunnerHud || (!IsInSpacecraft() && (IsEngineOn() || IsLightOn())))
 	{
 		// HUD is visible.
 		// HUD reticle colors
@@ -8832,7 +9527,7 @@ void DaVehicle::RenderBodyStats(float left, float bottom, float wid, float ht, b
 		float a = (float)hudIntensity / 10.f;
 
 		DaAtom* system = FindEnvironmentAtom();
-		if(system && (tankGunnerHud ? WeaponLoad(RACK_Gun).IsMissile() : m_Ord[m_OrdSelect].IsMissile()))
+		if(system && (gunnerHud ? WeaponLoad(RACK_Gun).IsMissile() : m_Ord[m_OrdSelect].IsMissile()))
 		{
 			// Current ordnance is guided.
 			AuId gunnerWorldId;
@@ -8840,7 +9535,7 @@ void DaVehicle::RenderBodyStats(float left, float bottom, float wid, float ht, b
 
 			AuPoint targSysLoc;
 			double dist = FeetPerOrbit();
-			const DaAtom* target = tankGunnerHud ? TankMissileTarget(*sceneAtom, targSysLoc)
+			const DaAtom* target = gunnerHud ? TurretMissileTarget(*sceneAtom, targSysLoc)
 				: system->FindClosestMissileTarget(Id(), gunnerDomain, gunnerWorldId, EmpireId(), EnvLocation(), 0, targSysLoc, dist);
 			if(target)
 			{
@@ -9131,10 +9826,10 @@ AuPoint DaVehicle::WeaponLocation(int weaponIndex) const
 	if(g_Au.IsLegacyGeneration() && m_cid == CID_Tank)
 	{
 		if(weaponIndex < 0 || weaponIndex >= 2) return AuPoint(0,0);
-		const AuTurretState aim = TankTurretAim();
+		const AuTurretState aim = VehicleTurretAim();
 		AuMatrix4x4 base, gun;
-		if(TankTurretMatrices(aim.BaseRotation(), aim.GunRotation(), base, gun))
-			return gun.Project(TankMuzzle(weaponIndex));
+		if(TurretMatrices(0, aim.BaseRotation(), aim.GunRotation(), base, gun))
+			return gun.Project(TurretMuzzle(0, weaponIndex));
 		return AuPoint(0,0);
 	}
 	if(m_Model)
@@ -9147,9 +9842,9 @@ AuPoint DaVehicle::WeaponDirection(int weaponIndex) const
 	if(g_Au.IsLegacyGeneration() && m_cid == CID_Tank)
 	{
 		if(weaponIndex < 0 || weaponIndex >= 2) return AuPoint(0,0);
-		const AuTurretState aim = TankTurretAim();
+		const AuTurretState aim = VehicleTurretAim();
 		AuMatrix4x4 base, gun;
-		if(TankTurretMatrices(aim.BaseRotation(), aim.GunRotation(), base, gun))
+		if(TurretMatrices(0, aim.BaseRotation(), aim.GunRotation(), base, gun))
 			return gun.ProjectVector(AuPoint(0,1,0));
 		return AuPoint(0,0);
 	}
@@ -9449,6 +10144,31 @@ void DaVehicle::Service(DaPerson* person)
 	QMutexLocker serviceLock(g_Au.IsLegacyGeneration() ? &m_LegacyServiceLock : nullptr);
 	if(IsLaunching())
 		return;
+	if(m_cid == CID_NavalShip && g_Au.IsLegacyGeneration())
+	{
+		const auto* world = dynamic_cast<const DaWorldLL*>(Parent());
+		if(!world || !person || person->Parent() != this || !EmpireId() || person->EmpireId() != EmpireId()
+			|| Speed() >= FeetPerMeter() || !IsInAtmosphere()) return;
+
+		DaLegacyCity* yardCity = nullptr;
+		DaAtomList sites;
+		world->ListNormalSubatoms(sites);
+		for(DaAtom* site : sites)
+		{
+			auto* city = dynamic_cast<DaLegacyCity*>(site);
+			if(!city || city->EmpireId() != EmpireId() || !city->CanSupplyVehicleOrdnance(*this)) continue;
+			if(!yardCity) yardCity = city; // Fuel and repairs are available even when the magazine is full or ammo is out of stock.
+			if(LoadCityOrdnance(*city))
+			{
+				yardCity = city;
+				AuCommThought msg(tr("%1 rearmed at %2 shipyard.").arg(Name(), city->Name()), person->Id(), person->Name());
+				g_Au.SendAtomChat(msg);
+				break;
+			}
+		}
+		if(yardCity) yardCity->ServiceVehicle(*this, *person);
+		return;
+	}
 	// Must be going less than 1m/s to get serviced.
 	quint8 fuelMax = FuelMax();
 	COMMODITYID fuelCID = FuelType();
@@ -9703,7 +10423,9 @@ void DaVehicle::operator>>(QDataStream& out) const
 	out << m_Fuel;
 	out << m_Parked;
 	out << m_Quality;
-	out << m_Switches;
+	const quint8 doors = m_cid == CID_NavalShip ? NavalOpenDoors() : 0;
+	out << quint8(doors ? m_Switches | 0x80 : m_Switches);
+	if(doors) out << doors;
 	out << m_Throttle;
 	out << m_ThrustLateral;
 	out << m_ThrustLong;
@@ -9765,7 +10487,15 @@ void DaVehicle::operator<<(QDataStream& in)
 	in >> m_Fuel;
 	in >> m_Parked;
 	in >> m_Quality;
-	in >> m_Switches;
+	quint8 switches;
+	in >> switches;
+	if(m_cid == CID_NavalShip && (switches & 0x80))
+	{
+		quint8 doors;
+		in >> doors;
+		LoadSwitches((switches & 0x1f) | (quint16(doors) << 5));
+	}
+	else LoadSwitches(switches);
 	in >> m_Throttle;
 	in >> m_ThrustLateral;
 	in >> m_ThrustLong;
@@ -9827,15 +10557,34 @@ DaAtom* DaVehicle::SightTarget(const DaAtom* sightingAtom, const AuPoint& eyeLoc
 
 	// Determine my location in the space of the sighting atom.
 	// If I am far enough away from the sight segment, this atom and my subordinate atoms can be ignored.
+	const bool sightNavalModel = m_cid == CID_NavalShip && g_Au.IsLegacyGeneration()
+		&& m_Model && dynamic_cast<const DaPerson*>(sightingAtom);
+	const double sightRadius = sightNavalModel ? m_Model->RoughRadius() : 100.;
 	AuPoint myLoc = tModel.Translation();
-	if(myLoc.DistToSegment(eyeLoc, sightedLoc) > 100)
+	if(myLoc.DistToSegment(eyeLoc, sightedLoc) > sightRadius)
 		return pBest;
 
 	if(this != sightingAtom->Parent() || !dynamic_cast<const DaCreature*>(sightingAtom))
 	{
 		// The sighting atom is not aboard this vehicle or the sighting atom is not a creature.
 		// The rough test passed so we need to get more detailed.
-		if(SightTargetDetails(eyeLoc, tModel, sightedLoc, sightedPart, sightedShield))
+		bool hitVehicle;
+		if(sightNavalModel)
+		{
+			// Boarding range is measured to the surface under the player's crosshair.
+			static const AuLegacyScGeometry::CollisionWorld surfaces(NavalShipMesh(m_Model->FileName()));
+			AuPoint hit;
+			hitVehicle = surfaces.IntersectSightSegment(tModel.UnProject(eyeLoc), tModel.UnProject(sightedLoc), hit);
+			if(hitVehicle)
+			{
+				sightedLoc = tModel.Project(hit);
+				sightedPart = 0;
+				sightedShield = false;
+			}
+		}
+		else
+			hitVehicle = SightTargetDetails(eyeLoc, tModel, sightedLoc, sightedPart, sightedShield);
+		if(hitVehicle)
 		{
 			pBest = (DaAtom*)this;			// Must cast me to non-const.
 			if(sightedSurfaceNormal)
@@ -9878,6 +10627,11 @@ bool DaVehicle::IsSightTarget(const DaAtom* toWho) const
 	// Vehicle does not sight on itself.
 	if(toWho == this)
 		return false;
+	if(m_cid == CID_NavalShip)
+	{
+		const auto* missile = dynamic_cast<const DaMissile*>(toWho);
+		if(missile && missile->IgnoresNavalFiringAtom(Id())) return false;
+	}
 
 	// This atom can be sighted when targeting a weapon or tool from outside. Occupants of the vehicle cannot target it.
 	// This must change if occupants need to be able to repair the vehicle while inside.
@@ -10013,15 +10767,17 @@ void DaVehicle::FindClosestShipTurretTargetRecursive(const AuId& shipId, int gun
 
 bool DaVehicle::FireGun(const DaCreature* gunner)
 {
-	const bool tankVolley = g_Au.IsLegacyGeneration() && m_cid == CID_Tank;
-	AuMatrix4x4 tankBase, tankGun;
-	if(tankVolley)
+	const bool turretVolley = UsesTurretGuns(m_cid);
+	const int turret = gunner && turretVolley ? ControlledTurret(*gunner) : -1;
+	const int shots = turret > 0 ? 3 : turretVolley ? 2 : 1;
+	AuMatrix4x4 turretBase, turretGun;
+	if(turretVolley)
 	{
-		if(!gunner || gunner->Parent() != this || !IsTankGunnerSeat(gunner->VehicleSeatIndex()) ||
+		if(!gunner || gunner->Parent() != this || turret < 0 ||
 			gunner->IsBodyDyingOrDead() || IsParalyzed() ||
-			!TankTurretMatrices(gunner->Rotation().z, gunner->CurrentHeadTilt(), tankBase, tankGun))
+			!TurretMatrices(turret, gunner->Rotation().z, gunner->CurrentHeadTilt(), turretBase, turretGun))
 			return false;
-		PositionTankTurret(*gunner);
+		PositionVehicleTurret(*gunner);
 	}
 	AuEther* ether = Ether();
 	if(!ether)
@@ -10041,15 +10797,15 @@ bool DaVehicle::FireGun(const DaCreature* gunner)
 
 	// Fire gun if it has ammo and we're not exceeding its rate of fire.
 	m_VehicleLock.lockForRead();
-	if(!m_Gun.CanFire() || (tankVolley &&
-		(m_Gun.RoundsCount() < 2 || !LegacyTankGunRounds(m_Gun.CommodityId()))))
+	if(!m_Gun.CanFire() || (turretVolley &&
+		(m_Gun.RoundsCount() < shots || !MaxWeaponRounds(m_Gun.CommodityId()))))
 	{
 		m_VehicleLock.unlock();
 		return false;
 	}
 
 	// Determine weapon location and firing direction.
-	AuPoint emitLoc = tankVolley ? tankGun.Project(TankMuzzle(0)) : GunEmitLoc(m_Gun.FireSequence());
+	AuPoint emitLoc = turretVolley ? turretGun.Project(TurretMuzzle(turret, 0)) : GunEmitLoc(m_Gun.FireSequence());
 	AuPoint emitDir;
 	if(CommodityId() == CID_APC)
 	{
@@ -10066,30 +10822,31 @@ bool DaVehicle::FireGun(const DaCreature* gunner)
 		emitDir = AuPoint(0,1,0);
 
 	const AuOrdnance rounds(m_Gun);
-	const int shots = tankVolley ? 2 : 1;
 	const SOUND_EFFECT sound = (SOUND_EFFECT)rounds.SoundFired();
 	const VISUAL_EFFECT visual = rounds.VisualFired();
 	m_VehicleLock.unlock();
 
 	AuPoint volleyTarget, missileTargetSystemLocation;
 	const DaAtom* missileTarget = nullptr;
-	if(tankVolley)
+	if(turretVolley)
 	{
 		unsigned int sightedPart = 0;
 		bool sightedShield = false;
-		TankSightTarget(gunner->Rotation().z, gunner->CurrentHeadTilt(), volleyTarget, sightedPart, sightedShield);
+		TurretSightTarget(turret, gunner->Rotation().z, gunner->CurrentHeadTilt(), volleyTarget, sightedPart, sightedShield);
 		if(rounds.IsMissile())
 		{
-			missileTarget = TankMissileTarget(*gunner, missileTargetSystemLocation);
+			missileTarget = TurretMissileTarget(*gunner, missileTargetSystemLocation);
 			if(missileTarget) volleyTarget = EnvTransform().UnProject(missileTargetSystemLocation);
 		}
-		const AuPoint barrelForward = tankGun.ProjectVector(AuPoint(0, 1, 0));
+		const AuPoint barrelForward = turretGun.ProjectVector(AuPoint(0, turret == 3 ? -1 : 1, 0));
 		for(int barrel = 0; barrel < shots; ++barrel)
-			if((volleyTarget - tankGun.Project(TankMuzzle(barrel))).Dot(barrelForward) <= 0)
+			if((volleyTarget - turretGun.Project(TurretMuzzle(turret, barrel))).Dot(barrelForward) <= 0)
 				return false;
 
-		// Reserve both rounds/charges together before either barrel fires.
+		// Reserve the entire volley before firing any barrel.
 		QWriteLocker lock(&m_VehicleLock);
+		if(turret > 0 && (m_NavalTurrets.gunner != gunner->Id() || m_NavalTurrets.selected != turret))
+			return false;
 		if(!m_Gun.CanFire() || m_Gun.RoundsCount() < shots || !m_Gun.Ammo()->IsItem(*rounds.Ammo()))
 			return false;
 		for(int shot = 0; shot < shots; ++shot) m_Gun.Fired();
@@ -10103,9 +10860,9 @@ bool DaVehicle::FireGun(const DaCreature* gunner)
 
 		for(int shot = 0; shot < shots; ++shot)
 		{
-			if(tankVolley)
+			if(turretVolley)
 			{
-				emitLoc = tankGun.Project(TankMuzzle(shot));
+				emitLoc = turretGun.Project(TurretMuzzle(turret, shot));
 				emitDir = volleyTarget - emitLoc;
 				emitDir.Unit();
 			}
@@ -10189,10 +10946,10 @@ bool DaVehicle::FireGun(const DaCreature* gunner)
 		// Gun fired.
 		// Expend ammo and update fire time and sequencer.
 		m_VehicleLock.lockForWrite();
-		if(!tankVolley) m_Gun.Fired();
+		if(!turretVolley) m_Gun.Fired();
 
 		// Energy weapon automatically reloads using one unit of fuel.
-		if(!m_Gun.RoundsCount() && m_Gun.IsEnergyWeapon() && m_Fuel > 1)
+		if((!m_Gun.RoundsCount() || (turret > 0 && m_Gun.RoundsCount() < shots)) && m_Gun.IsEnergyWeapon() && m_Fuel > 1)
 		{
 			m_Gun.Reload(MaxWeaponRounds(m_Gun.CommodityId()));
 			m_Fuel--;
@@ -10205,9 +10962,9 @@ bool DaVehicle::FireGun(const DaCreature* gunner)
 		// Gun fires a bullet if it's not an energy weapon.
 		for(int shot = 0; shot < shots; ++shot)
 		{
-			if(tankVolley)
+			if(turretVolley)
 			{
-				emitLoc = tankGun.Project(TankMuzzle(shot));
+				emitLoc = turretGun.Project(TurretMuzzle(turret, shot));
 				emitDir = volleyTarget - emitLoc;
 				emitDir.Unit();
 			}
@@ -10218,24 +10975,22 @@ bool DaVehicle::FireGun(const DaCreature* gunner)
 			bullet->ConnectSignals();
 			bullet->Create();
 
-			// The tank shares the existing projectile setup; only its two
-			// muzzle locations and converging launch directions differ.
+			// Launch each projectile from its own muzzle toward the sighted point.
 			AuMatrix4x4 aim = AuPoint(0,0,1).GetAlignmentTransform(emitDir);
 			AuMatrix4x4 t(Transform());
 			t.Translate(emitLoc);
 			t *= aim;
 			bullet->SetPosAndOrient(AuAtomPos(ParentId(), t));
-			ether->AddAtom(bullet);
-
-			bullet->SetInScene();
-			bullet->SetVector(aim.UnProject(Vector()) + AuPoint(0,0,bullet->MuzzleExitVelocity()));
-			bullet->SetInMotion();
-			const DaCreature* person = tankVolley ? gunner : Driver();
+			const DaCreature* person = turretVolley ? gunner : Driver();
 			if(person)
 				bullet->ArmWeapon(Id(), tr("%1 in a %2").arg(person->Name()).arg(Name()), EmpireId());
 			else
 				bullet->ArmWeapon(Id(), Name(), EmpireId());
-			bullet->SetOwnerIgnored(true);
+			bullet->SetOwnerIgnored(true, turret > 0 ? gunner->Id() : AuId());
+			ether->AddAtom(bullet);
+			bullet->SetInScene();
+			bullet->SetVector(aim.UnProject(Vector()) + AuPoint(0,0,bullet->MuzzleExitVelocity()));
+			bullet->SetInMotion();
 
 			g_Au.AtomAdded(bullet->Id());
 			bullet->SetNormal();
@@ -10244,11 +10999,11 @@ bool DaVehicle::FireGun(const DaCreature* gunner)
 			if(sound != SOUND_None || visual != VISUAL_None)
 			{
 				AuEffect effect(emitLoc, AuPoint(0,0), AuPoint(0,0), sound, 1, 1, visual);
-				effect.SetTargetLoc(tankVolley ? volleyTarget : AuPoint(0, 1000, 0));
+				effect.SetTargetLoc(turretVolley ? volleyTarget : AuPoint(0, 1000, 0));
 				AddEffect(effect);
 			}
 		}
-		if(!tankVolley)
+		if(!turretVolley)
 		{
 			m_VehicleLock.lockForWrite();
 			m_Gun.Fired();
@@ -10539,9 +11294,9 @@ int DaVehicle::LegacyTankGunRounds(COMMODITYID ordCID)
 
 DaVehicle::WEAPON_RACK DaVehicle::CanLoadAmmunition(const AuItem& item) const
 {
-	if(g_Au.IsLegacyGeneration() && m_cid == CID_Tank)
+	if(UsesTurretGuns(m_cid))
 	{
-		if(!LegacyTankGunRounds(item.CommodityId())) return RACK_None;
+		if(!MaxWeaponRounds(item.CommodityId())) return RACK_None;
 		QReadLocker lock(&m_VehicleLock);
 		return m_Gun.RoundsCount() < MaxWeaponRounds(m_Gun.CommodityId()) || !m_Gun.RoundsCount()
 			? RACK_Gun : RACK_None;
@@ -10608,7 +11363,7 @@ DaVehicle::WEAPON_RACK DaVehicle::CanLoadAmmunition(const AuItem& item) const
 
 DaLegacyCity* DaVehicle::OrdnanceCity() const
 {
-	if(!g_Au.IsLegacyGeneration() || m_cid != CID_Tank || IsInSpacecraft()) return nullptr;
+	if(!UsesTurretGuns(m_cid) || IsInSpacecraft()) return nullptr;
 	const AuId cityId = LockEnvironmentQuery()->LegacyCityId();
 	UnlockEnvironmentQuery();
 	const DaWorld* world = FindParentPlanetInEnv();
@@ -10616,16 +11371,18 @@ DaLegacyCity* DaVehicle::OrdnanceCity() const
 	return city && city->CanSupplyVehicleOrdnance(*this) ? city : nullptr;
 }
 
-bool DaVehicle::LoadCityOrdnance(DaLegacyCity& city, const AuItem& item)
+bool DaVehicle::LoadCityOrdnance(DaLegacyCity& city, const AuItem* item)
 {
-	if(!g_Au.IsLegacyGeneration() || m_cid != CID_Tank || !LegacyTankGunRounds(item.CommodityId())) return false;
-	QMutexLocker serviceLock(&m_LegacyServiceLock);
+	if(!UsesTurretGuns(m_cid) || (!item && m_cid != CID_NavalShip)) return false;
+	const int capacity = MaxWeaponRounds(item ? item->CommodityId() : CID_HeavyArmsAmmoPi);
+	if(!capacity) return false;
 	{
 		// Serialize stock exchange and replacement with firing and other loaders.
 		QWriteLocker lock(&m_VehicleLock);
+		if(!item && m_Gun.CommodityId() == CID_HeavyArmsAmmoPi && m_Gun.RoundsCount() >= capacity) return false;
 		QScopedPointer<AuItem> selected(city.ExchangeVehicleOrdnance(*this, item, m_Gun));
 		if(!selected) return false;
-		m_Gun.Load(*selected, MaxWeaponRounds(selected->CommodityId()));
+		m_Gun.Load(*selected, capacity);
 	}
 	SetModified();
 	return true;
@@ -10633,8 +11390,8 @@ bool DaVehicle::LoadCityOrdnance(DaLegacyCity& city, const AuItem& item)
 
 void DaVehicle::LoadAmmunition(const AuItem& item, WEAPON_RACK rack)
 {
-	if(g_Au.IsLegacyGeneration() && m_cid == CID_Tank &&
-		(rack != RACK_Gun || !LegacyTankGunRounds(item.CommodityId())))
+	if(UsesTurretGuns(m_cid) &&
+		(rack != RACK_Gun || !MaxWeaponRounds(item.CommodityId())))
 		return;
 	switch(rack)
 	{
@@ -11032,9 +11789,9 @@ bool DaVehicle::CanBdFetch(VEHICLE_SPOT_TYPE spotType, const DaBd* fetcher) cons
 	case CID_Submarine:
 		return true;					// Ok for military or civilians.
 	default:
-	case CID_NavalShip:
-		return false;					// Not implemented.
+		return false;
 	case CID_CommercialShip:
+	case CID_NavalShip:
 		return g_Au.IsLegacyGeneration() && !fetcher->IsMilitary();
 	}
 	return false;
@@ -11093,9 +11850,8 @@ bool DaVehicle::CanFetch(VEHICLE_SPOT_TYPE spotType) const
 	case CID_FarmMachinery:
 	case CID_MineMachinery:
 		return false;					// Not wanted.
-	case CID_NavalShip:
-		return false;					// Not implemented.
 	case CID_CommercialShip:
+	case CID_NavalShip:
 		return g_Au.IsLegacyGeneration();
 	}
 	return true;
@@ -11154,6 +11910,7 @@ bool DaVehicle::RepairDamage(COMMODITYID tool)
 			return false;
 		break;
 	case CID_CommercialShip:
+	case CID_NavalShip:
 		if(tool != CID_GlueGun && tool != CID_ScrewDriver && tool != CID_Wrench && tool != CID_TorqueWrench)
 			return false;
 		break;
@@ -11392,7 +12149,7 @@ void DaVehicle::FindClosestShipThreatRecursive(const AuId& shipId, int shipDomai
 
 bool DaVehicle::HasWeapon() const
 {
-	if(m_cid == CID_Tank)
+	if(m_cid == CID_Tank || (m_cid == CID_NavalShip && g_Au.IsLegacyGeneration()))
 		return true;
 	switch(m_cid)
 	{
@@ -11432,6 +12189,7 @@ AuSkill::SKILL DaVehicle::DriverSkill() const
 	case CID_SailBoat:
 	case CID_SUV:
 	case CID_CommercialShip:
+	case CID_NavalShip:
 		return AuSkill::VehicleDriver;	// 2D movement
 	case CID_AdvSpaceFighter:
 	case CID_Helicopter:

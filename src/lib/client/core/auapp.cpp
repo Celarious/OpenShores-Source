@@ -9698,7 +9698,8 @@ void AuApp::SceneSyncComplete(const AuTime& serverUTC)
 
 void AuApp::SendPosition(quint16 hasWhat, float headTilt, const AuAtomPos& pos, const AuPose pose[DpBody::PS_Count],
 		quint16 whichConsole, quint16 stationId, const AuPoint& vec, quint8 seatIndex, const AuAtomPos& parentPos,
-		const AuPose parentPose[DpBody::PS_Count], quint16 parentWhichConsole, quint16 parentStationId, const AuPoint& parentVec)
+		const AuPose parentPose[DpBody::PS_Count], quint16 parentWhichConsole, quint16 parentStationId, const AuPoint& parentVec,
+		const AuAtomPos& deckPose)
 {
 	if(IsSingleUserMode())
 	{
@@ -9740,6 +9741,7 @@ void AuApp::SendPosition(quint16 hasWhat, float headTilt, const AuAtomPos& pos, 
 		}
 		if(hasWhat & 0x1000)
 			out << parentVec;
+		if(!deckPose.ParentId().IsNull()) deckPose.Tx(out);
 		QueueScenePacket(ba);
 	}
 }

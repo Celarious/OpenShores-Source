@@ -37,7 +37,7 @@ enum ENV_BITS
 	EB_EyeUnderwater	= 0x00008000,	// eye is under water
 	EB_Gravity			= 0x00010000,	// atom is affected by gravity
 	EB_AtGeo			= 0x00020000,	// at a geo construction site or completed geo road site
-	EB_UNUSED3			= 0x00040000,
+	EB_NavalDeck	= 0x00040000,	// Legacy naval deck supplies the floor below the player.
 	EB_UNUSED4			= 0x00080000,
 	EB_UNUSED5			= 0x00100000,
 	EB_Stairs			= 0x00200000,	// Stairs below this atom.
@@ -59,6 +59,7 @@ friend class DaAtom;
 friend class DaDesigner;
 friend class DaLegacyCity;
 private:
+	AuId m_NavalDeckId; // Naval ship supporting the walker's feet.
 	AuId m_LegacyCityId;
 	quint32 m_LegacyDevelopmentId = 0;
 	quint8 m_LegacyRoomType = 0;
@@ -108,6 +109,7 @@ public:
 		m_AtmType = c.m_AtmType;
 		m_BdCityId = c.m_BdCityId;
 		m_BdId = c.m_BdId;
+		m_NavalDeckId = c.m_NavalDeckId;
 		m_LegacyCityId = c.m_LegacyCityId;
 		m_LegacyDevelopmentId = c.m_LegacyDevelopmentId;
 		m_LegacyRoomType = c.m_LegacyRoomType;
@@ -142,6 +144,7 @@ public:
 		m_AtmType = c.m_AtmType;
 		m_BdCityId = c.m_BdCityId;
 		m_BdId = c.m_BdId;
+		m_NavalDeckId = c.m_NavalDeckId;
 		m_LegacyCityId = c.m_LegacyCityId;
 		m_LegacyDevelopmentId = c.m_LegacyDevelopmentId;
 		m_LegacyRoomType = c.m_LegacyRoomType;
@@ -177,6 +180,7 @@ public:
 		m_AtmType = ATMTYPE_Standard;
 		m_BdCityId = AuId(0);
 		m_BdId = AuId(0);
+		m_NavalDeckId = AuId(0);
 		m_LegacyCityId = AuId(0);
 		m_LegacyDevelopmentId = 0;
 		m_LegacyRoomType = 0;
@@ -213,6 +217,7 @@ public:
 	}
 
 	bool IsInLegacyCity() const { return m_Environment & EB_LegacyCity; }
+	const AuId& NavalDeckId() const { return m_NavalDeckId; }
 	const AuId& LegacyCityId() const { return m_LegacyCityId; }
 	bool IsAtLegacyFlag(const AuId& city) const
 	{

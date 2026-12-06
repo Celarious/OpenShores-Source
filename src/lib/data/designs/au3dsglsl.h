@@ -279,7 +279,11 @@ public:
 		{
 			GLf.glEnable(GL_BLEND);
 			GLf.glBlendFunc(GL_SRC_ALPHA, m_DestBlendFunc);
+			GLboolean previousDepthMask;
+			GLf.glGetBooleanv(GL_DEPTH_WRITEMASK, &previousDepthMask);
+			GLf.glDepthMask(GL_FALSE);
 			DrawGL();
+			GLf.glDepthMask(previousDepthMask);
 			GLf.glDisable(GL_BLEND);
 		}
 		else
@@ -1606,6 +1610,7 @@ public:
 	bool TestForExtents(MODEL_TYPE modelType) const;								// based on name
 
 	inline AuPoint Origin() const { return m_Matrix.Translation(); }
+	inline AuPoint ModelPoint(const Au3dsGLSLVertex& vertex) const { return m_Matrix.Project(vertex.Coord()); }
 
 	bool TestForScreens(Au3dsGLSLScreen& screen1, Au3dsGLSLScreen& screen2) const;	// 'screen' is output if return is true
 
@@ -1788,6 +1793,8 @@ public:
 class Au3dsGLSLModelInstance : private Au3dsGLSLModel, public AuGLModelInstance
 {
 public:
+	enum class MaterialPass { All, Opaque, Translucent };
+
 	/*
 	inline Au3dsGLSLModelInstance()
 	{
@@ -2449,12 +2456,12 @@ public:
 	void RenderGLSLModelTex(const AuMatrix4x4& projection, const AuMatrix4x4& mv, AuGLEffects& re,
 			float ambientLightR, float ambientLightG, float ambientLightB, const AuPoint& ambientLightUp, bool lightOn,
 			float alpha=1.f, bool useModelBlending=true,
-			const Au3dsGLSLObjectTransforms* objectTransforms=nullptr) const;
+			const Au3dsGLSLObjectTransforms* objectTransforms=nullptr, MaterialPass materialPass=MaterialPass::All) const;
 
 	// ModelTexShader must already be selected and configured for this one.
 	void RenderGLSLModelTexShader(const AuMatrix4x4& mv, AuGLEffects& re, const AuPoint& ambientLightUp, bool lightOn,
 			float alpha=1.f, bool useModelBlending=true,
-			const Au3dsGLSLObjectTransforms* objectTransforms=nullptr) const;
+			const Au3dsGLSLObjectTransforms* objectTransforms=nullptr, MaterialPass materialPass=MaterialPass::All) const;
 
 	// Renders this model using the GLSL shader ModelTexFog. Gets current ambient light and fog from re.
 	// 'ambientLightUp' is in eye space.
@@ -2480,7 +2487,7 @@ public:
 	void RenderGLSLModelTexFogGlobe(const AuMatrix4x4& projection, const AuMatrix4x4& mv, AuGLEffects& re, const AuPoint& globeP,
 			float ambientLightR, float ambientLightG, float ambientLightB, const AuPoint& ambientLightUp, bool lightOn,
 			float fogDensity, float fogR, float fogG, float fogB, float alpha=1.f,
-			const Au3dsGLSLObjectTransforms* objectTransforms=nullptr) const;
+			const Au3dsGLSLObjectTransforms* objectTransforms=nullptr, MaterialPass materialPass=MaterialPass::All) const;
 
 	// Renders this model using the GLSL shader ModelTexFogRingworld, using current render states in re.
 	void RenderGLSLModelTexFogRingworld(const AuMatrix4x4& projection, const AuMatrix4x4& mv, AuGLEffects& re,
@@ -2490,7 +2497,8 @@ public:
 	void RenderGLSLModelTexFogRingworld(const AuMatrix4x4& projection, const AuMatrix4x4& mv, AuGLEffects& re,
 			float shadowPanelSunAngles[MAX_SUNS], float ambientLightR, float ambientLightG, float ambientLightB,
 			const AuPoint& ambientLightUp, bool lightOn, float fogDensity, float fogR, float fogG, float fogB,
-			float alpha=1.f, const Au3dsGLSLObjectTransforms* objectTransforms=nullptr) const;
+			float alpha=1.f, const Au3dsGLSLObjectTransforms* objectTransforms=nullptr,
+			MaterialPass materialPass=MaterialPass::All) const;
 
 	bool ObjectOrigin(const QString& name, AuPoint& origin) const;
 
@@ -2502,6 +2510,8 @@ public:
 	virtual int SunShadowVariant() const;
 
 	virtual bool RenderSunShadowDepth(const AuMatrix4x4& mv, AuGLEffects& re) const;
+	bool RenderSunShadowDepth(const AuMatrix4x4& mv, AuGLEffects& re,
+		const Au3dsGLSLObjectTransforms& objectTransforms) const;
 
 	virtual double Scale() const
 	{
@@ -2634,7 +2644,7 @@ public:
 
 	bool RenderGeometryInFrustum(const AuMatrix4x4& projection, const AuMatrix4x4& model, const AuGLEffects& re,
 		const Au3dsGLSLObjectTransforms* objectTransforms=nullptr) const;
-	bool UploadedBounds(AuPoint& minimum, AuPoint& maximum) const;
+	bool UploadedBounds(AuPoint& minimum, AuPoint& maximum, const QString& objectName = QString()) const;
 
 private:
 	void CacheVisualBounds();

@@ -5448,7 +5448,7 @@ void AuAtomInterface::OrdnanceLoad(int rack, const AuItem& ord)
 		if(vehicle)
 		{
 			// Reject unsupported tank loads before a supplier removes stock.
-			if(g_Au.IsLegacyGeneration() && vehicle->CommodityId() == CID_Tank &&
+			if(DaVehicle::UsesTurretGuns(vehicle->CommodityId()) &&
 				(rack != DaVehicle::RACK_Gun || !vehicle->MaxWeaponRounds(ord.CommodityId())))
 			{
 				UnlockAvatar();
@@ -5458,8 +5458,8 @@ void AuAtomInterface::OrdnanceLoad(int rack, const AuItem& ord)
 			INDUSTRYID iid = vehicle->InIndustry();
 			if(DaLegacyCity* city = vehicle->OrdnanceCity())
 			{
-				if(vehicle->LoadCityOrdnance(*city, ord))
-					resultMsg = tr("%1 loaded into tank guns from %2.").arg(ord.SayName()).arg(city->Name());
+				if(vehicle->LoadCityOrdnance(*city, &ord))
+					resultMsg = tr("%1 loaded into turret guns from %2.").arg(ord.SayName()).arg(city->Name());
 				else
 					resultMsg = tr("The selected ammunition is no longer available from %1.").arg(city->Name());
 			}

@@ -581,6 +581,7 @@ void AuLocatorMapWidget::paintEvent(QPaintEvent* pe)
 							case CID_SailBoat:
 							case CID_Submarine:
 							case CID_CommercialShip:
+							case CID_NavalShip:
 								{
 									const char* icons[] =
 									{

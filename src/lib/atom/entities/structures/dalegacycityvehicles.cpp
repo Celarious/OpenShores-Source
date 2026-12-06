@@ -34,6 +34,8 @@ namespace
 const double SpawnRadius = 16.4041994750656; // Original five-metre obstruction test.
 const int BoatSearchRings = 4;
 const int BoatSearchSamplesPerRing = 16;
+// Distances beyond the shipyard boundary. Only the naval ship uses the outer four rings.
+const int BoatSearchMeters[] = {20, 30, 40, 50, 100, 200, 300, 400};
 }
 
 AuPoint ProductionSpawnOffset(int index)
@@ -129,7 +131,7 @@ bool ProductionLandSpawnFits(const DaWorldLL& world, const AuLegacyCityCatalogue
 
 bool IsSpawnedProductionVehicle(quint16 commodity)
 {
-	return IsProductionUnit(commodity) && commodity != 71; // Naval ship has no vehicle implementation.
+	return IsProductionUnit(commodity);
 }
 
 struct VehicleProductionBatch::Data
@@ -272,7 +274,7 @@ bool PrepareVehicleProduction(DaLegacyCity& city, DaWorldLL& world, const State&
 		const float height = attempt.vehicle->GroundHeightAboveCG();
 		const double facing = g_Au.Dice().Roll(1, 360, -1) * DEG2RAD;
 		const bool boat = attempt.vehicle->IsWaterVehicle();
-		const bool commercialShip = runtime == CID_CommercialShip;
+		const bool originAtWaterline = runtime == CID_CommercialShip || runtime == CID_NavalShip;
 		const AuPoint center = world.LocOfLL(found->location, boat ? 0 : found->altitudeMSL);
 		AuMatrix4x4 building;
 		world.BuildingConstructionTransform(world.LocOfLL(found->location, found->altitudeMSL),
@@ -280,7 +282,8 @@ bool PrepareVehicleProduction(DaLegacyCity& city, DaWorldLL& world, const State&
 		// Boats search outside the level site, including its 2.828427-foot
 		// border. Land vehicles retain their original slab search radius.
 		const double radius = construction->buildRadius * FeetPerMeter() + (boat ? 2.828427f : 49.2125984251968);
-		const int samples = boat ? BoatSearchRings * BoatSearchSamplesPerRing : 16;
+		const int rings = runtime == CID_NavalShip ? int(sizeof(BoatSearchMeters) / sizeof(BoatSearchMeters[0])) : BoatSearchRings;
+		const int samples = boat ? rings * BoatSearchSamplesPerRing : 16;
 		int tried = 0;
 		for(int index = 0; index < samples; ++index)
 		{
@@ -288,14 +291,11 @@ bool PrepareVehicleProduction(DaLegacyCity& city, DaWorldLL& world, const State&
 			AuPoint local(offset.x * radius, offset.y * radius, 0);
 			if(boat)
 			{
-				// Sample 20, 30, 40 and 50 metres beyond the square boundary.
-				// Move perpendicular to each side; normalize corner diagonals
-				// so they also stay within 50 metres. The first ring clears
-				// the site's ten-metre terrain blend and spawn obstruction radius.
+				// Normalize corner diagonals to keep them at the same distance from the boundary.
 				AuPoint outward(std::abs(offset.x) == 1 ? offset.x : 0,
 					std::abs(offset.y) == 1 ? offset.y : 0, 0);
 				outward.Unit();
-				local += outward * ((20 + 10 * (index / BoatSearchSamplesPerRing)) * FeetPerMeter());
+				local += outward * (BoatSearchMeters[index / BoatSearchSamplesPerRing] * FeetPerMeter());
 			}
 			const AuPoint proposed = center + building.ProjectVector(local);
 			AuGlobeLLF ll;
@@ -308,7 +308,7 @@ bool PrepareVehicleProduction(DaLegacyCity& city, DaWorldLL& world, const State&
 				// Include developed terrain, so neighboring sites and slabs
 				// cannot turn a naturally wet sample into a launch onto land.
 				const double bottom = world.TerrainAltitudeMSL(AuGlobeLL(ll.Longitude(), ll.Latitude()));
-				const double minimumDepth = commercialShip ? height : FeetPerMeter() * (result.commodityId == 132 ? .5 : 1);
+				const double minimumDepth = originAtWaterline ? height : FeetPerMeter() * (result.commodityId == 132 ? .5 : 1);
 				if(bottom > -minimumDepth) continue;
 				// Undersea submarine factories launch above the sea floor;
 				// other boats start on the water surface (SpawnBoat 0x52d6a0).
@@ -326,8 +326,8 @@ bool PrepareVehicleProduction(DaLegacyCity& city, DaWorldLL& world, const State&
 			}
 			candidate.placement.Translate(candidate.ground);
 			candidate.placement *= AuPoint(0, 0, 1).GetAlignmentTransform(-world.GravityDir(candidate.ground));
-			// The commercial ship's model origin is on its waterline.
-			if(!commercialShip) candidate.placement.Translate(0, 0, height);
+			// Surface ship models with a waterline origin need no vertical offset.
+			if(!originAtWaterline) candidate.placement.Translate(0, 0, height);
 			candidate.placement.RotateZ(facing);
 			if(attempt.vehicle->LandingOrientation() == LORI_Tail)
 				candidate.placement.RotateX(PI / 2); // Rockets park on their tail, not their belly.
@@ -364,14 +364,35 @@ const AuLegacyCityCatalogue* VehicleInventoryCatalogue()
 		if(!g_Au.HasLegacyCommodity(COMMODITYID(commodity))) return nullptr;
 	return catalogue;
 }
+
+bool HasShipyardInRange(const QVector<AuLegacyCity::Development>& developments, const DaWorldLL& world,
+	const AuPoint& shipLoc)
+{
+	const double reach = 150 * FeetPerMeter(); // Ship center to shipyard, allowing bow- or stern-first berthing.
+	for(const auto& development : developments)
+		if(development.industryId == IID_ShipYard && development.completedLevels && !development.demolished
+			&& !development.IsDestroyed()
+			&& world.LocOfLL(development.location, development.altitudeMSL).Distance2(shipLoc) <= reach * reach)
+			return true;
+	return false;
+}
 }
 
 bool DaLegacyCity::CanSupplyVehicleOrdnance(const DaVehicle& vehicle) const
 {
 	const AuLegacyCityCatalogue* catalogue = VehicleInventoryCatalogue();
-	if(!catalogue || IsDead() || vehicle.CommodityId() != CID_Tank || vehicle.IsDead()
-		|| vehicle.IsLaunching() || vehicle.IsInSpacecraft() || vehicle.Speed() >= FeetPerMeter()
-		|| vehicle.FindParentPlanetInEnv() != Parent()) return false;
+	if(!catalogue || IsDead() || !DaVehicle::UsesTurretGuns(vehicle.CommodityId()) || vehicle.IsDead()
+		|| vehicle.IsLaunching() || vehicle.Speed() >= FeetPerMeter()) return false;
+	if(vehicle.CommodityId() == CID_NavalShip)
+	{
+		const auto* world = dynamic_cast<const DaWorldLL*>(Parent());
+		const quint32 shipEmpire = vehicle.EmpireId();
+		if(!world || vehicle.Parent() != world || !shipEmpire) return false;
+		const AuPoint shipLoc = vehicle.Location();
+		QReadLocker lock(&m_CityLock);
+		return m_City.controllingEmpire == shipEmpire && HasShipyardInRange(m_City.developments, *world, shipLoc);
+	}
+	if(vehicle.IsInSpacecraft() || vehicle.FindParentPlanetInEnv() != Parent()) return false;
 	const AuQueryEnvironment* environment = vehicle.LockEnvironmentQuery();
 	const bool inCity = environment->LegacyCityId() == Id();
 	const quint32 developmentId = environment->LegacyDevelopmentId();
@@ -407,23 +428,26 @@ void DaLegacyCity::ListVehicleOrdnance(const DaVehicle& vehicle, AuItemHash& ord
 			ordnance.AddItem(*entry.second);
 }
 
-AuItem* DaLegacyCity::ExchangeVehicleOrdnance(const DaVehicle& vehicle, const AuItem& requested,
+AuItem* DaLegacyCity::ExchangeVehicleOrdnance(const DaVehicle& vehicle, const AuItem* requested,
 	const AuOrdnance& previous)
 {
 	const AuLegacyCityCatalogue* catalogue = VehicleInventoryCatalogue();
-	if(!catalogue || !g_Au.IsSceneWorker() || !requested.IsValid() || !requested.Count()
-		|| !vehicle.MaxWeaponRounds(requested.CommodityId()) || !CanSupplyVehicleOrdnance(vehicle)) return nullptr;
+	const COMMODITYID ammo = requested ? requested->CommodityId() : CID_HeavyArmsAmmoPi;
+	if(!catalogue || !g_Au.IsSceneWorker() || (requested && (!requested->IsValid() || !requested->Count()))
+		|| !vehicle.MaxWeaponRounds(ammo) || !CanSupplyVehicleOrdnance(vehicle)) return nullptr;
 	const quint32 empire = EmpireId();
-	const POLITICAL_STANCE stance = PoliticalStance(empire, vehicle.EmpireId());
+	const quint32 vehicleEmpire = vehicle.EmpireId();
+	if(vehicle.CommodityId() == CID_NavalShip && empire != vehicleEmpire) return nullptr;
+	const POLITICAL_STANCE stance = PoliticalStance(empire, vehicleEmpire);
 	const DgData& data = g_Au.LockDataForRead();
-	const bool restricted = data.EmpireCommerceRestricted(empire, requested.CommodityId(), stance);
+	const bool restricted = data.EmpireCommerceRestricted(empire, ammo, stance);
 	g_Au.UnlockData();
 	if(restricted) return nullptr;
 	QWriteLocker lock(&m_CityLock);
 	if(m_City.controllingEmpire != empire) return nullptr;
 	AuItemHash inventory; QString error;
 	if(!AuLegacyCity::ReadCityInventory(m_City.inventory, *catalogue, inventory, error)) return nullptr;
-	AuItemHash::iterator stored = inventory.Find(requested);
+	AuItemHash::iterator stored = requested ? inventory.Find(*requested) : inventory.FindBest(ammo);
 	if(stored == inventory.end() || !stored->second->Count()) return nullptr;
 	QScopedPointer<AuItem> selected(stored->second->Clone());
 	selected->SetCount(1);
@@ -454,13 +478,23 @@ void DaLegacyCity::ServiceVehicle(DaVehicle& vehicle, DaPerson& person)
 	if(!catalogue || IsDead()
 		|| vehicle.IsDead() || vehicle.IsLaunching() || vehicle.Speed() >= FeetPerMeter()
 		|| person.Parent() != &vehicle || vehicle.FindParentPlanetInEnv() != Parent()) return;
-	const auto* environment = vehicle.LockEnvironmentQuery();
-	const bool inCity = environment->LegacyCityId() == Id();
-	const quint32 developmentId = environment->LegacyDevelopmentId();
-	vehicle.UnlockEnvironmentQuery();
-	if(!inCity || !developmentId) return;
-
 	const quint32 empire = EmpireId();
+	const bool naval = vehicle.CommodityId() == CID_NavalShip;
+	const auto* world = naval ? dynamic_cast<const DaWorldLL*>(Parent()) : nullptr;
+	AuPoint shipLoc;
+	quint32 developmentId = 0;
+	if(naval)
+	{
+		if(!world || vehicle.Parent() != world || !empire || vehicle.EmpireId() != empire || person.EmpireId() != empire) return;
+		shipLoc = vehicle.Location();
+	}
+	else
+	{
+		const auto* environment = vehicle.LockEnvironmentQuery();
+		if(environment->LegacyCityId() == Id()) developmentId = environment->LegacyDevelopmentId();
+		vehicle.UnlockEnvironmentQuery();
+		if(!developmentId) return;
+	}
 	const POLITICAL_STANCE stance = PoliticalStanceMakeContact(empire, &vehicle, vehicle.EmpireId());
 	const COMMODITYID fuel = vehicle.FuelType();
 	const bool needsFuel = fuel != CID_Invalid && vehicle.Fuel() < vehicle.FuelMax();
@@ -475,13 +509,17 @@ void DaLegacyCity::ServiceVehicle(DaVehicle& vehicle, DaPerson& person)
 	bool refuel = false, repair = false;
 	const COMMODITYID mechanical = COMMODITYID(catalogue->RuntimeCommodityId(CommodityId(50)));
 	const COMMODITYID metal = COMMODITYID(catalogue->RuntimeCommodityId(CommodityId(51)));
+	const COMMODITYID lumber = COMMODITYID(catalogue->RuntimeCommodityId(CommodityId(48)));
 	QWriteLocker lock(&m_CityLock);
 	if(m_City.controllingEmpire != empire) return;
-	const auto slab = std::find_if(m_City.developments.cbegin(), m_City.developments.cend(),
+	if(naval)
+	{
+		if(!HasShipyardInRange(m_City.developments, *world, shipLoc)) return;
+	}
+	else if(std::none_of(m_City.developments.cbegin(), m_City.developments.cend(),
 		[developmentId](const Development& development) { return development.id == developmentId
 			&& development.industryId == 2 && development.roadSlab && development.completedLevels
-			&& !development.demolished; });
-	if(slab == m_City.developments.cend()) return;
+			&& !development.demolished; })) return;
 	AuItemHash inventory;
 	QString error;
 	if((needsFuel && !fuelRestricted) || (needsRepair && !repairRestricted))
@@ -500,8 +538,15 @@ void DaLegacyCity::ServiceVehicle(DaVehicle& vehicle, DaPerson& person)
 				&& HasProductionTool(*catalogue, 4, production, inventory);
 			if(repair)
 			{
-				inventory.ConsumeCommodity(mechanical, 1);
-				inventory.ConsumeCommodity(metal, 1);
+				if (naval)
+				{
+					inventory.ConsumeCommodity(mechanical, 100);
+					inventory.ConsumeCommodity(metal, 100);
+					inventory.ConsumeCommodity(lumber, 100);
+				} else {
+					inventory.ConsumeCommodity(mechanical, 1);
+					inventory.ConsumeCommodity(metal, 1);
+				}
 			}
 		}
 	}
@@ -519,15 +564,19 @@ void DaLegacyCity::ServiceVehicle(DaVehicle& vehicle, DaPerson& person)
 	if(refuel)
 	{
 		vehicle.Refuel();
-		AuCommThought message(tr("%1 refueled on road slab.").arg(vehicle.Name()), person.Id(), person.Name());
+		const QString text = naval ? tr("%1 refueled at %2 shipyard.").arg(vehicle.Name(), Name())
+			: tr("%1 refueled on road slab.").arg(vehicle.Name());
+		AuCommThought message(text, person.Id(), person.Name());
 		g_Au.SendAtomChat(message);
 	}
 	if(repair)
 	{
-		vehicle.RepairConditionsTell(&person, 2, QString());
+		vehicle.RepairConditionsTell(&person, naval ? 3 : 2, QString());
 		if(vehicle.RepairHitPoints(10 + vehicle.Quality() / 25))
 		{
-			AuCommThought message(tr("%1 repaired on road slab.").arg(vehicle.Name()), person.Id(), person.Name());
+			const QString text = naval ? tr("%1 repaired at %2 shipyard.").arg(vehicle.Name(), Name())
+				: tr("%1 repaired on road slab.").arg(vehicle.Name());
+			AuCommThought message(text, person.Id(), person.Name());
 			g_Au.SendAtomChat(message);
 			person.Stats().VehicleRepairsBought(&vehicle);
 			person.IncreaseSkill(vehicle.DriverSkill(), 1);
@@ -535,7 +584,7 @@ void DaLegacyCity::ServiceVehicle(DaVehicle& vehicle, DaPerson& person)
 	}
 	else if(needsRepair && !repairRestricted)
 	{
-		AuCommThought message(tr("Failed to repair! Slab repairs require one mechanical part and one metal, plus a torque wrench and hammer in the city's supplies."),
+		AuCommThought message(tr("Failed to repair! Repairs require one mechanical part and one metal, plus a torque wrench and hammer in the city's supplies."),
 			person.Id(), person.Name());
 		g_Au.SendAtomChat(message);
 	}

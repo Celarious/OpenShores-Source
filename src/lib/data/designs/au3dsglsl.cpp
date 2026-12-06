@@ -610,8 +610,7 @@ bool Au3dsGLSLObject::LoadMeshChunk(QDataStream& in, int chunkSize, AuPoint& min
 	for(Au3dsGLSLVertexArray::const_iterator it = m_Vertices.constBegin();
 		it != m_Vertices.constEnd(); it++)
 	{
-		AuPoint vertex((*it).X(), (*it).Y(), (*it).Z());
-		vertex = m_Matrix.Project(vertex);
+		const AuPoint vertex = ModelPoint(*it);
 		if(!extentsValid)
 		{
 			// First vertex.
@@ -4967,14 +4966,14 @@ bool Au3dsGLSLModelInstance::MergeHeadWithInstance(Au3dsGLSLModelInstance *&pDes
 	return bReturn;
 }
 
-bool Au3dsGLSLModelInstance::UploadedBounds(AuPoint& minimum, AuPoint& maximum) const
+bool Au3dsGLSLModelInstance::UploadedBounds(AuPoint& minimum, AuPoint& maximum, const QString& objectName) const
 {
 	bool haveBounds = false;
 	const QList<Au3dsGLSLVAO>* lists[] = { &m_Models, &m_ModelsLit };
 	for(const QList<Au3dsGLSLVAO>* list : lists)
 		for(const Au3dsGLSLVAO& vao : *list)
 		{
-			if(!vao.VAO()) continue;
+			if(!vao.VAO() || (!objectName.isEmpty() && vao.m_ObjectName != objectName)) continue;
 			AuPoint lower, upper;
 			if(!vao.GetBounds(lower, upper)) return false;
 			if(!haveBounds)
@@ -5038,13 +5037,17 @@ namespace
 {
 template<class Shader>
 void RenderModelObjects(const QList<Au3dsGLSLVAO>& objects, const AuMatrix4x4& model, AuGLEffects& re,
-	const Shader& shader, float alpha, bool useModelBlending, const Au3dsGLSLObjectTransforms* objectTransforms)
+	const Shader& shader, float alpha, bool useModelBlending, const Au3dsGLSLObjectTransforms* objectTransforms,
+	Au3dsGLSLModelInstance::MaterialPass materialPass)
 {
+	using MaterialPass = Au3dsGLSLModelInstance::MaterialPass;
 	QColor glowAlpha;
 	bool glowAlphaSet = false;
 	for(const Au3dsGLSLVAO& object : objects)
 	{
 		if(!object.VAO()) continue;
+		if(materialPass == MaterialPass::Opaque && object.m_GlowColor.alphaF() < 1.f) continue;
+		if(materialPass == MaterialPass::Translucent && object.m_GlowColor.alphaF() >= 1.f) continue;
 		AuMatrix4x4 posed(model);
 		if(objectTransforms)
 		{
@@ -5069,24 +5072,25 @@ void RenderModelObjects(const QList<Au3dsGLSLVAO>& objects, const AuMatrix4x4& m
 
 void Au3dsGLSLModelInstance::RenderGLSLModelTex(const AuMatrix4x4& projection, const AuMatrix4x4& mv, AuGLEffects& re,
 		float ambientLightR, float ambientLightG, float ambientLightB, const AuPoint& ambientLightUp, bool lightOn,
-		float alpha, bool useModelBlending, const Au3dsGLSLObjectTransforms* objectTransforms) const
+		float alpha, bool useModelBlending, const Au3dsGLSLObjectTransforms* objectTransforms, MaterialPass materialPass) const
 {
 	if(!RenderGeometryInFrustum(projection, mv, re, objectTransforms)) return;
 	re.GLSL().ModelTexShader().Select(projection, re);
 	re.GLSL().ModelTexShader().SetAmbientLight(ambientLightR, ambientLightG, ambientLightB);
 	re.GLSL().ModelTexShader().SetTexture(Texture());
-	RenderGLSLModelTexShader(mv, re, ambientLightUp, lightOn, alpha, useModelBlending, objectTransforms);
+	RenderGLSLModelTexShader(mv, re, ambientLightUp, lightOn, alpha, useModelBlending, objectTransforms, materialPass);
 	re.GLSL().ModelTexShader().Deselect();
 }
 
 void Au3dsGLSLModelInstance::RenderGLSLModelTexShader(const AuMatrix4x4& mv, AuGLEffects& re, const AuPoint& ambientLightUp,
-		bool lightOn, float alpha, bool useModelBlending, const Au3dsGLSLObjectTransforms* objectTransforms) const
+		bool lightOn, float alpha, bool useModelBlending, const Au3dsGLSLObjectTransforms* objectTransforms,
+		MaterialPass materialPass) const
 {
 	re.GLSL().ModelTexShader().SetAmbientLightUp(ambientLightUp.x, ambientLightUp.y, ambientLightUp.z);
 	if(lightOn && m_ModelsLit.isEmpty() && s_ShowErrors)
 		qWarning() << "Au3dsGLSLModelInstance::RenderGLSL Expected lit version of model" << m_FileName;
 	RenderModelObjects(lightOn ? m_ModelsLit : m_Models, mv, re, re.GLSL().ModelTexShader(),
-		alpha, useModelBlending, objectTransforms);
+		alpha, useModelBlending, objectTransforms, materialPass);
 }
 
 void Au3dsGLSLModelInstance::RenderGLSLModelTexFog(const AuMatrix4x4& projection, const AuMatrix4x4& mv, AuGLEffects& re,
@@ -5103,14 +5107,14 @@ void Au3dsGLSLModelInstance::RenderGLSLModelTexFog(const AuMatrix4x4& projection
 	if(lightOn && m_ModelsLit.isEmpty() && s_ShowErrors)
 		qWarning() << "Au3dsGLSLModelInstance::RenderGLSLModelTexFog Expected lit version of model" << m_FileName;
 	RenderModelObjects(lightOn ? m_ModelsLit : m_Models, mv, re, re.GLSL().ModelTexFogShader(),
-		alpha, useModelBlending, objectTransforms);
+		alpha, useModelBlending, objectTransforms, MaterialPass::All);
 	re.GLSL().ModelTexFogShader().Deselect();
 }
 
 void Au3dsGLSLModelInstance::RenderGLSLModelTexFogGlobe(const AuMatrix4x4& projection, const AuMatrix4x4& mv, AuGLEffects& re,
 		const AuPoint& globeP, float ambientLightR, float ambientLightG, float ambientLightB, const AuPoint& ambientLightUp,
 		bool lightOn, float fogDensity, float fogR, float fogG, float fogB, float alpha,
-		const Au3dsGLSLObjectTransforms* objectTransforms) const
+		const Au3dsGLSLObjectTransforms* objectTransforms, MaterialPass materialPass) const
 {
 	if(!RenderGeometryInFrustum(projection, mv, re, objectTransforms)) return;
 	re.GLSL().ModelTexFogGlobeShader().Select(projection, re);
@@ -5122,14 +5126,14 @@ void Au3dsGLSLModelInstance::RenderGLSLModelTexFogGlobe(const AuMatrix4x4& proje
 	if(lightOn && m_ModelsLit.isEmpty() && s_ShowErrors)
 		qWarning() << "Au3dsGLSLModelInstance::RenderGLSLModelTexFogGlobe Expected lit version of model" << m_FileName;
 	RenderModelObjects(lightOn ? m_ModelsLit : m_Models, mv, re, re.GLSL().ModelTexFogGlobeShader(),
-		alpha, true, objectTransforms);
+		alpha, true, objectTransforms, materialPass);
 	re.GLSL().ModelTexFogGlobeShader().Deselect();
 }
 
 void Au3dsGLSLModelInstance::RenderGLSLModelTexFogRingworld(const AuMatrix4x4& projection, const AuMatrix4x4& mv, AuGLEffects& re,
 		float shadowPanelSunAngles[MAX_SUNS], float ambientLightR, float ambientLightG, float ambientLightB,
 		const AuPoint& ambientLightUp, bool lightOn, float fogDensity, float fogR, float fogG, float fogB, float alpha,
-		const Au3dsGLSLObjectTransforms* objectTransforms) const
+		const Au3dsGLSLObjectTransforms* objectTransforms, MaterialPass materialPass) const
 {
 	if(!RenderGeometryInFrustum(projection, mv, re, objectTransforms)) return;
 	re.GLSL().ModelTexFogRingworldShader().Select(projection, re);
@@ -5142,7 +5146,7 @@ void Au3dsGLSLModelInstance::RenderGLSLModelTexFogRingworld(const AuMatrix4x4& p
 	if(lightOn && m_ModelsLit.isEmpty() && s_ShowErrors)
 		qWarning() << "Au3dsGLSLModelInstance::RenderGLSLModelTexFogRingworld Expected lit version of model" << m_FileName;
 	RenderModelObjects(lightOn ? m_ModelsLit : m_Models, mv, re, re.GLSL().ModelTexFogRingworldShader(),
-		alpha, true, objectTransforms);
+		alpha, true, objectTransforms, materialPass);
 	re.GLSL().ModelTexFogRingworldShader().Deselect();
 }
 
@@ -5232,14 +5236,25 @@ int Au3dsGLSLModelInstance::SunShadowVariant() const
 
 bool Au3dsGLSLModelInstance::RenderSunShadowDepth(const AuMatrix4x4& mv, AuGLEffects& re) const
 {
+	return RenderSunShadowDepth(mv, re, Au3dsGLSLObjectTransforms());
+}
+
+bool Au3dsGLSLModelInstance::RenderSunShadowDepth(const AuMatrix4x4& mv, AuGLEffects& re,
+	const Au3dsGLSLObjectTransforms& objectTransforms) const
+{
 	bool drew = false;
 	re.GLSL().ModelDepthShader().SetModelView(mv);
 	for(QList<Au3dsGLSLVAO>::const_iterator vi = m_Models.constBegin(); vi != m_Models.constEnd(); vi++)
 		if((*vi).VAO() && (*vi).m_GlowColor.alphaF() >= 1.f)
 		{
+			const auto transform = objectTransforms.constFind(vi->m_ObjectName);
+			if(transform != objectTransforms.constEnd())
+				re.GLSL().ModelDepthShader().SetModelView(mv * transform.value());
 			(*vi).SelectGL();
 			(*vi).DrawGL();
 			(*vi).DeselectGL();
+			if(transform != objectTransforms.constEnd())
+				re.GLSL().ModelDepthShader().SetModelView(mv);
 			drew = true;
 		}
 	return drew;

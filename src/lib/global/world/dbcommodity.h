@@ -2053,6 +2053,7 @@ public:	// Methods
 		case CID_SailBoat:
 		case CID_Submarine:
 		case CID_CommercialShip:
+		case CID_NavalShip:
 			return true;
 		case CID_APC:
 		case CID_AdvSpaceFighter:

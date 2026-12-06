@@ -2280,6 +2280,7 @@ DaAtom::COLLISION_TYPE DaAtom::CheckCollision(const AuPoint &foldloc, const AuPo
 	// terrain. The final collision check still checks every parent and peer.
 	const DaCreature* creature = dynamic_cast<const DaCreature*>(this);
 	const DaVehicle* vehicle = dynamic_cast<const DaVehicle*>(this);
+	DaAtomList resolvedNavalShips;
 	if(resolvedDestination && (creature || vehicle) && !AgentEntity())
 	{
 		DaAtomList peers;
@@ -2321,15 +2322,23 @@ DaAtom::COLLISION_TYPE DaAtom::CheckCollision(const AuPoint &foldloc, const AuPo
 			if(shipDestination.Distance2(requested) > 1e-18)
 				destination = shipTransform.Project(shipDestination);
 		}
-		if(g_Au.IsLegacyGeneration())
-			if(const auto* world = dynamic_cast<const DaWorldLL*>(pParent))
+		if(g_Au.IsLegacyGeneration() && dynamic_cast<const DaWorldLL*>(pParent))
+		{
+			for(DaAtom* peer : peers)
+				if(const auto* city = dynamic_cast<const DaLegacyCity*>(peer))
+				{
+					AuBox body(fMoveExt);
+					if(creature) creature->LegacyCollisionExtents(body);
+					city->FilterDestination(*this, foldloc, destination, body);
+				}
+			if(const auto* walker = dynamic_cast<const DaPerson*>(this))
 				for(DaAtom* peer : peers)
-					if(const auto* city = dynamic_cast<const DaLegacyCity*>(peer))
-					{
-						AuBox body(fMoveExt);
-						if(creature) creature->LegacyCollisionExtents(body);
-						city->FilterDestination(*this, foldloc, destination, body);
-					}
+				{
+					const auto* vessel = dynamic_cast<const DaVehicle*>(peer);
+					if(vessel && vessel->FilterNavalExteriorMovement(*walker, foldloc, destination, fMoveExt))
+						resolvedNavalShips.append(peer);
+				}
+		}
 		*resolvedDestination = destination;
 	}
 	AuMatrix4x4 tmove;
@@ -2338,11 +2347,19 @@ DaAtom::COLLISION_TYPE DaAtom::CheckCollision(const AuPoint &foldloc, const AuPo
 	fMoveExt.Transform(tmove);
 
 	// Check for collision with parent atom and my peers there.
+	if(!resolvedNavalShips.isEmpty())
+		return CheckPeerCollisions(pParent, foldloc, destination, pHit, hitLoc, hitNormal, fMoveExt, &resolvedNavalShips);
 	return CheckCollisionRelativeToAtom(pParent, foldloc, destination, pHit, hitLoc, hitNormal, fMoveExt);
 }
 
 DaAtom::COLLISION_TYPE DaAtom::CheckCollisionRelativeToAtom(DaAtom* pParent, const AuPoint &foldloc, const AuPoint &fnuloc,
 		DaAtom*& pHit, AuPoint& hitLoc, AuPoint& hitNormal, const AuBox& fMoveExt)
+{
+	return CheckPeerCollisions(pParent, foldloc, fnuloc, pHit, hitLoc, hitNormal, fMoveExt, nullptr);
+}
+
+DaAtom::COLLISION_TYPE DaAtom::CheckPeerCollisions(DaAtom* pParent, const AuPoint &foldloc, const AuPoint &fnuloc,
+		DaAtom*& pHit, AuPoint& hitLoc, AuPoint& hitNormal, const AuBox& fMoveExt, const DaAtomList* resolvedNavalShips)
 {
 	// Check to see if my movement is blocked by my parent atom.
 	if(pParent->IsPathBlocked(foldloc, fnuloc, hitLoc, hitNormal, this))
@@ -2384,6 +2401,8 @@ DaAtom::COLLISION_TYPE DaAtom::CheckCollisionRelativeToAtom(DaAtom* pParent, con
 			return CT_JoinedPeer;
 		}
 
+		// This player's exterior sweep replaces both the vehicle box and its long-move ellipsoid.
+		if(resolvedNavalShips && resolvedNavalShips->contains(pAtom)) continue;
 		if(!pAtom->IsObstacle(this))
 			continue;	// Atom is not an obstacle to movement.
 
@@ -3907,8 +3926,14 @@ AuQueryEnvironment* DaAtom::CreateEnvironmentQuery() const
 		{
 			// Don't do this when I am in a capsule and the obstacle below me is the capsule. In that case, my height above
 			// the floor has already been accurately calculated. This avoids standing on top of meshes that are not meant to be.
-			bool shipBelow = (qe->IsInSpacecraft() || qe->IsInBd()) && dynamic_cast<DaCapsule*>(atomBelow);
-			if(!shipBelow)
+			const bool shipBelow = (qe->IsInSpacecraft() || qe->IsInBd()) && dynamic_cast<DaCapsule*>(atomBelow);
+			// The naval ship's sight ellipsoid can extend above the walkways amidships.
+			// Its exterior mesh supplies the floor in the environment pass below.
+			const auto* vesselBelow = dynamic_cast<const DaVehicle*>(atomBelow);
+			const auto* walker = vesselBelow && vesselBelow->CommodityId() == CID_NavalShip
+				? dynamic_cast<const DaPerson*>(this) : nullptr;
+			const bool navalDeckBelow = walker && vesselBelow->NavalExteriorAt(*walker, tModel.Translation());
+			if(!shipBelow && !navalDeckBelow)
 			{
 				// Atom below is an obstacle to my movement downward.
 				qe->m_FallDist = -sightedLoc.z - cgHt;
@@ -3997,13 +4022,47 @@ AuQueryEnvironment* DaAtom::CreateEnvironmentQuery() const
 	// Final terrain normal.
 	if(g_Au.IsLegacyGeneration() && !qe->IsInsideCapsule() && !qe->IsInVehicle())
 	{
-		DaAtomList cities;
-		llworld->ListNormalSubatoms(cities);
-		for(DaAtom* atom : cities)
+		const AuPoint location = tModel.Translation();
+		DaAtomList peers;
+		llworld->ListNormalSubatoms(peers);
+		for(DaAtom* atom : peers)
 			if(const auto* city = dynamic_cast<const DaLegacyCity*>(atom))
-				city->QueryLegacyEnvironment(*this, tModel.Project(AuPoint()), *qe);
+				city->QueryLegacyEnvironment(*this, location, *qe);
+		const auto* walker = pParent == llworld ? dynamic_cast<const DaPerson*>(this) : nullptr;
+		if(walker)
+			for(DaAtom* atom : peers)
+			{
+				const auto* vessel = dynamic_cast<const DaVehicle*>(atom);
+				if(!vessel) continue;
+				const auto* deck = vessel->NavalExteriorAt(*walker, location);
+				if(!deck) continue;
+				const AuMatrix4x4 bodyToShip = vessel->Transform().Inverse() * tModel;
+				const double groundHeight = walker->GroundHeightAboveCG();
+				if(vessel->InNavalLadderWell(bodyToShip.Translation(), groundHeight, walker->UsingNavalLadderWell(vessel->Id())))
+				{
+					qe->m_Environment |= EB_InLadderWell | EB_NavalDeck;
+					qe->m_NavalDeckId = vessel->Id();
+				}
+				AuPoint normal;
+				const AuPoint up = bodyToShip.ProjectVector(qe->m_GravityNormal);
+				const double height = deck->HeightAboveFloor(bodyToShip.Translation(), up, normal);
+				if(normal.IsZero()) continue;
+				const double fall = height - groundHeight - 1./12.;
+				if(fall > qe->m_FallDist) continue;
+				qe->m_FallDist = fall;
+				qe->m_Environment |= EB_NavalDeck;
+				qe->m_fCeilingDist = std::min(double(qe->m_fCeilingDist), deck->HeightOfCeiling(bodyToShip.Translation(), up));
+				if(fall < d_GroundTolerance)
+				{
+					qe->m_NavalDeckId = vessel->Id();
+					qe->m_OnGround = OG_WoodFloor;
+					qe->m_terNormal = bodyToShip.UnProjectVector(normal);
+				}
+				else
+					qe->m_terNormal = qe->m_GravityNormal;
+			}
 	}
-	if(!qe->IsInCapsule() && !qe->OnStairs() && !(qe->m_Environment & EB_LegacyCityFloor))
+	if(!qe->IsInCapsule() && !qe->OnStairs() && !(qe->m_Environment & (EB_LegacyCityFloor | EB_NavalDeck)))
 	{
 		// Terrain normal is straight up in gravity wells, when airborne, and on level floors of buildings.
 		if(qe->IsInGravityWell() || qe->IsOnBuildingFloor())
@@ -4672,7 +4731,7 @@ void DaAtom::Collide(const AuPoint& myChange, const AuPoint& myHitLoc, DaAtom* h
 		}
 		return true;
 	};
-	if(!IsNoncombatant())
+	if(!IsNoncombatant() && !DaVehicle::IgnoresAvatarImpact(this, hit))
 	{
 		// Apply damage due to absorption of kinetic energy required to make the change in movement vector.
 		// Calculate kinetic energy required to make the change.
@@ -4695,7 +4754,7 @@ void DaAtom::Collide(const AuPoint& myChange, const AuPoint& myHitLoc, DaAtom* h
 		}
 	}
 
-	if(!hit->IsNoncombatant())
+	if(!hit->IsNoncombatant() && !DaVehicle::IgnoresAvatarImpact(hit, this))
 	{
 		// Apply damage due to absorption of kinetic energy required to make the change in movement vector.
 		// Calculate kinetic energy required to make the change.

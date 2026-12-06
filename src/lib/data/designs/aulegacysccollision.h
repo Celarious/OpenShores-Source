@@ -53,6 +53,9 @@ public:
 	// Use the stable movement core, including growth and gravity alignment.
 	bool IsBodyPathBlocked(const AuPoint& from, const AuPoint& to, const AuBox& bodyOffsets,
 		AuPoint& hitLoc, AuPoint& hitNormal, const AuDoorStateHash* doorStates = nullptr) const;
+	// Closest surface on a sight segment, optionally returning its authored face normal.
+	bool IntersectSightSegment(const AuPoint& from, const AuPoint& to, AuPoint& hitLoc,
+		AuPoint* faceNormal = nullptr) const;
 	// Native door part IDs at the first obstruction along this attempted movement.
 	QVector<quint16> BlockedDoors(const AuPoint& from, const AuPoint& to, const AuBox& bodyOffsets,
 		const AuDoorStateHash* doorStates = nullptr) const;

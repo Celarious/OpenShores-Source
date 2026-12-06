@@ -867,6 +867,7 @@ public:
 	~AuDesignerView();
 	virtual bool IsSceneLoading() const;
 	void UpdateOldSidebar();
+	bool ToggleNavalTurretSelector();
 
 	// Animate scene atom device objects, e.g. console textures.
 	// Called from DtGL thread when threaded OpenGL is supported. A shared context is selected as current.
@@ -1854,6 +1855,10 @@ private:
 
 	bool GripLoc(const AuMatrix4x4& model, const AuPoint& loc, QPoint& gripLoc) const;
 
+	AuId m_NavalGunneryShip;
+	AuDialog* m_NavalTurretSelector = nullptr;
+	int m_NavalSelectedTurret = -1;
+	void UpdateNavalTurretSelector(const DaPerson* person);
 	void ProcessAtomControls(DaPerson* sceneAtom);
 
 	void ProcessDesignerMouseDoubleClick(QMouseEvent* e);

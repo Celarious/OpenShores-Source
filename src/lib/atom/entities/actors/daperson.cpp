@@ -906,6 +906,11 @@ void DaPerson::TxUpdate(QDataStream& toClient, const AuTime& tmLastUpdate, const
 		quint8 jumpmove = (m_PowerJump << 4) | m_PowerMoveMax;
 		toClient << jumpmove;
 	}
+	if(g_Au.IsLegacyGeneration() && !Is(sceneAtom.Id()))
+	{
+		const AuAtomPos deckPose = NavalDeckDisplayPose();
+		if(!deckPose.ParentId().IsNull()) deckPose.Tx(toClient);
+	}
 }
 
 // Receive updates to this atom from a server.
@@ -1059,6 +1064,9 @@ void DaPerson::RxUpdate(QDataStream& fromServer, bool isFirstUpdate)
 		m_PowerJump = jumpmove >> 4;		// top nibble
 		m_PowerMoveMax = jumpmove & 0x0f;	// bottom nibble
 	}
+	AuAtomPos deckPose;
+	if(g_Au.IsLegacyGeneration() && !fromServer.atEnd()) deckPose.Rx(fromServer);
+	SetNavalDeckDisplayPose(deckPose);
 }
 
 // Refresh data from valid counterpart.
@@ -1937,7 +1945,7 @@ void DaPerson::RenderScene(const AuMatrix4x4& projection, const AuMatrix4x4& far
 	const bool tankDriverHud = g_Au.IsLegacyGeneration() && vehicle &&
 			vehicle->CommodityId() == CID_Tank && VehicleSeatIndex() == 0 &&
 			!IsBodyDyingOrDead() && !RemoteCameraId();
-	const bool tankGunnerHud = vehicle && vehicle->IsTankGunnerSeat(VehicleSeatIndex()) &&
+	const bool gunnerHud = vehicle && vehicle->ControlledTurret(*this) >= 0 &&
 			!IsBodyDyingOrDead() && !RemoteCameraId();
 	if(parent)
 	{
@@ -2074,12 +2082,12 @@ void DaPerson::RenderScene(const AuMatrix4x4& projection, const AuMatrix4x4& far
 			//DHH Cannot shoot out of an enclosed vehicle.
 			//DHH This should eventually be smarter so people can shoot through the
 			//DHH windows or doors of an enclosed vehicle.
-			// The second Tank seat aims through the barrel-mounted sight.
-			if(!IsInVehicle() || tankGunnerHud)
+			// A vehicle gunner aims through the barrel-mounted sight.
+			if(!IsInVehicle() || gunnerHud)
 			{
 				// Calculate cross-hair Y offset based on targetted atom. Camera positioning behind/above the head induces this.
 				float yoff = 0;
-				if(!tankGunnerHud && targetAtom && !targetLoc.IsZero())
+				if(!gunnerHud && targetAtom && !targetLoc.IsZero())
 				{
 					// No Y offset adjustment is needed in first person view when the view angle is zero, which is the normal first
 					// person view angle.
@@ -3894,6 +3902,9 @@ void DaPerson::EnumControlInputs(DiControlInputArray& aAllControls) const
 			// Aboard a vehicle that is not enclosed.
 			for(DiControlInputArray::const_iterator ci = s_PersonControls.cbegin(); ci != s_PersonControls.cend(); ci++)
 			{
+				if(ci->GetId() == CI_FireItem && vehicle->CommodityId() == CID_NavalShip &&
+					VehicleSeatIndex() == 1 && g_Au.IsLegacyGeneration())
+					continue; // Only the turret samples the gunner's fire button.
 				switch((*ci).GetId())
 				{
 				case CI_MoveForward:
@@ -4117,10 +4128,10 @@ void DaPerson::EnumViewControls(QList<AuControlButton>& controls, AuAtomRenderIn
 			if(!vehicle->MotherShip().IsNull() && !vehicle->MotherShipName().isEmpty())
 				controls.append(AuControlButton(tr("Deassign"), Id(), 0, DaVehicle::CI_ReleaseMotherShip, texV));
 		}
-		if(vehicle->IsTankGunnerSeat(VehicleSeatIndex()))
+		if(vehicle->ControlledTurret(*this) >= 0)
 			controls.append(AuControlButton(tr("Fire Guns"), Id(), 0, DaVehicle::CI_FireGun, texV));
 		controls.append(AuControlButton(tr("Service"), Id(), 0, DaVehicle::CI_Service, texV));
-		if(vehicle->EmptySeats())
+		if(vehicle->CommodityId() != CID_NavalShip && vehicle->EmptySeats())
 		{
 			controls.append(AuControlButton(tr("Next Seat"), Id(), 0, DaVehicle::CI_NextSeat, texV));
 			controls.append(AuControlButton(tr("Back Seat"), Id(), 0, DaVehicle::CI_PreviousSeat, texV));
@@ -5260,8 +5271,14 @@ void DaPerson::ProcessControlInput(const DiControlInputArray& aActiveControls, D
 			if(vehicle)
 			{
 				// I am riding a vehicle. Dismount it.
-				if(cc != CONTROL_Server && DismountVehicle())
+				const bool navalGunner = vehicle->ControlledTurret(*this) > 0;
+				if((navalGunner ? sceneAtom == this && cc != CONTROL_Client : cc != CONTROL_Server) && DismountVehicle())
 				{
+					if(navalGunner && cc == CONTROL_Server)
+					{
+						ForcePos(Pos());
+						SyncController(AuSyncPose(CurrentGeneralPose(), CurrentHeadTilt(), StationId(), VehicleSeatIndex()));
+					}
 					// Exit from vehicle was not blocked.
 					nuPose = CurrentGeneralPose();				// Prevent pose changing code below from changing my pose.
 					nuStationId = StationId();
@@ -5293,9 +5310,10 @@ void DaPerson::ProcessControlInput(const DiControlInputArray& aActiveControls, D
 			}
 			else if(IsLadderPose())
 			{
-				// Stand is all that is needed to release the ladder.
 				if(cc != CONTROL_Server)
 				{
+					if(poseWho == this && BeginNavalLadderRelease())
+						SetVector(AuPoint(0,0));
 					poseWho->Stand();
 					nuPose = CurrentGeneralPose();				// Prevent pose changing code below from changing my pose.
 					nuStationId = StationId();
@@ -5307,6 +5325,14 @@ void DaPerson::ProcessControlInput(const DiControlInputArray& aActiveControls, D
 			}
 			else
 			{
+				// From within reach of the shaft, the ladder takes priority over boarding the hull.
+				if(g_Au.IsLegacyGeneration() && IsAboveNavalDeck() && GrabNavalLadder())
+				{
+					nuPose = CurrentGeneralPose();
+					nuStationId = StationId();
+					nuOccPos = ConsoleOccupantPosition();
+					break;
+				}
 				// I am not engaged with anything.
 				// Look for a nearby creature or vehicle to mount.
 				if(!ci.TargetId().IsNull())
@@ -5607,7 +5633,21 @@ void DaPerson::ProcessControlInput(const DiControlInputArray& aActiveControls, D
 						if(targetVeh)
 						{
 							// Targeted on a vehicle.
-							if(ci.TargetRange(CameraOffset()) > 7)
+							int requestedSeat = -1;
+							if(targetVeh->CommodityId() == CID_NavalShip && g_Au.IsLegacyGeneration())
+							{
+								const AuPoint feet = Transform().Project(0, 0, -GroundHeightAboveCG());
+								const AuPoint localFeet = targetVeh->Transform().UnProject(feet);
+								const double helmDistance = localFeet.Distance2(targetVeh->SeatLoc(0));
+								requestedSeat = 0;
+								if(ParentId() != targetVeh->ParentId() || helmDistance > 25.)
+								{
+									if(cc != CONTROL_Server)
+										Thought(tr("I need to be closer to the helm on %1.").arg(targetVeh->Name()));
+									break;
+								}
+							}
+							else if(ci.TargetRange(CameraOffset()) > 7)
 							{
 								if(cc != CONTROL_Server)
 								{
@@ -5616,8 +5656,9 @@ void DaPerson::ProcessControlInput(const DiControlInputArray& aActiveControls, D
 											.arg(targetVeh->Name()));
 									Thought(text);
 								}
+								break;
 							}
-							else if(targetVeh->IsNoncombatant() && PoliticalStanceMakeContact(targetVeh) == POL_Enemy)
+							if(targetVeh->IsNoncombatant() && PoliticalStanceMakeContact(targetVeh) == POL_Enemy)
 							{
 								if(cc != CONTROL_Server)
 								{
@@ -5638,13 +5679,13 @@ void DaPerson::ProcessControlInput(const DiControlInputArray& aActiveControls, D
 							else
 							{
 								// Vehicle is close enough to try mounting.
-								int seatIndex = MountVehicle(targetVeh);
+								int seatIndex = MountVehicle(targetVeh, requestedSeat);
 								if(seatIndex < 0)
 								{
 									if(cc != CONTROL_Server)
 									{
 										// Send a message to the client informing them that all the seats are occupied.
-										QString text(tr("All %1 seats are occupied.").arg(targetVeh->Name()));
+										QString text = requestedSeat >= 0 ? tr("That station is occupied.") : tr("All %1 seats are occupied.").arg(targetVeh->Name());
 										Thought(text);
 									}
 								}
@@ -5848,6 +5889,8 @@ void DaPerson::ProcessControlInput(const DiControlInputArray& aActiveControls, D
 				UseItemOnTarget(Id(), 0, AuPoint(0,0), false);			// Use the current item on myself.
 			break;
 		case CI_FireItem:
+			if(vehicle && vehicle->CommodityId() == CID_NavalShip && VehicleSeatIndex() == 1 && g_Au.IsLegacyGeneration())
+				break; // The gunner's fire input goes to the vehicle.
 			if(exitMountOnly)
 				break;
 			if(cc == CONTROL_Client || cc == CONTROL_Solo)
@@ -7289,6 +7332,12 @@ bool DaPerson::IsTicker() const
 	if(IsFlying() && IsTouchingGround())
 		return true;
 
+	// A resting walker still needs movement ticks when the worker simulates them.
+	if(g_Au.IsLegacyGeneration() && !IsClientControlledNoReset())
+	{
+		QReadLocker lock(&m_PersonLock);
+		return !m_NavalDeckId.IsNull() || !m_ReleasedLadderShip.IsNull();
+	}
 	return false;
 }
 
@@ -7321,8 +7370,81 @@ void DaPerson::Tick(const AuElapsedTimer& last, const AuElapsedTimer& now)
 		Stand();
 }
 
+const DaVehicle* DaPerson::FriendlyNavalShipAboard() const
+{
+	if(!g_Au.IsLegacyGeneration() || !EmpireId() || IsBodyDyingOrDead()) return nullptr;
+	const DaAtom* parent = Parent();
+	const auto* ship = dynamic_cast<const DaVehicle*>(parent);
+	if(!ship && dynamic_cast<const DaWorldLL*>(parent) && !IsFlying() && !IsJumping() && !IsEthereal() && Ether())
+	{
+		const AuId deckId = LockEnvironmentQuery()->NavalDeckId();
+		UnlockEnvironmentQuery();
+		if(!deckId.IsNull()) ship = dynamic_cast<const DaVehicle*>(Ether()->FindNormalAtom(deckId));
+		if(ship && ship->Parent() != parent) return nullptr;
+	}
+	return ship && ship->CommodityId() == CID_NavalShip && ship->EmpireId() == EmpireId() ? ship : nullptr;
+}
+
+AuAtomPos DaPerson::NavalDeckDisplayPose() const
+{
+	QReadLocker lock(&m_PersonLock);
+	return m_NavalDeckDisplayPose;
+}
+
+bool DaPerson::SetNavalDeckDisplayPose(const AuAtomPos& pose)
+{
+	QWriteLocker lock(&m_PersonLock);
+	if(m_NavalDeckDisplayPose == pose) return false;
+	m_NavalDeckDisplayPose = pose;
+	return true;
+}
+
+bool DaPerson::BeginNavalLadderRelease()
+{
+	const AuQueryEnvironment* env = LockEnvironmentQuery();
+	const AuId shipId = env->InLadderWell() ? env->NavalDeckId() : AuId();
+	UnlockEnvironmentQuery();
+	if(shipId.IsNull()) return false;
+	QWriteLocker lock(&m_PersonLock);
+	m_ReleasedLadderShip = shipId;
+	m_tmNavalLadderRelease.start();
+	return true;
+}
+
+bool DaPerson::UsingNavalLadderWell(const AuId& shipId) const
+{
+	if(IsClimbingLadder()) return true;
+	QReadLocker lock(&m_PersonLock);
+	return m_ReleasedLadderShip == shipId && m_tmNavalLadderRelease.elapsed() < d_MSecPerSec;
+}
+
 void DaPerson::TickMovement(const AuElapsedTimer& last)
 {
+	// Apply the previous supporting deck's motion before walking or testing the new floor.
+	if(!m_NavalDeckId.IsNull() && !IsFlying() && !IsJumping() && !IsEthereal() && Ether())
+	{
+		const DaAtom* ship = Ether()->FindNormalAtom(m_NavalDeckId);
+		const AuAtomPos walker = Pos();
+		if(ship && ship->ParentId() == walker.ParentId() && !ship->IsEthereal()
+			&& walker.Translation().FuzzyEquals(m_LastNavalWalkerLocation))
+		{
+			const AuMatrix4x4 deck = ship->Transform();
+			if(deck != m_LastNavalDeckTransform)
+			{
+				const AuMatrix4x4 walkerOnDeck = m_LastNavalDeckTransform.Inverse() * walker.Transform();
+				ChangePosAndOrient(AuAtomPos(walker.ParentId(), deck * walkerOnDeck));
+				InvalidateEnvironment();
+				SetModified();
+			}
+		}
+		else
+		{
+			InvalidateEnvironment();
+			if(IsAtRest() && dynamic_cast<const DaWorldLL*>(Parent()) && !IsTouchingGround())
+				SetInMotion();
+		}
+	}
+
 	DaSentient::TickMovement(last);
 
 	// On the client, TickMovement is only called on the scene atom and the atom controlled by the scene atom, which could only be
@@ -7330,12 +7452,37 @@ void DaPerson::TickMovement(const AuElapsedTimer& last)
 	qint64 msElapsed = last.elapsed();
 	ApplyMovement(msElapsed);
 
+	AuAtomPos deckPose;
+	if(g_Au.IsLegacyGeneration() && dynamic_cast<const DaWorldLL*>(Parent())
+		&& !IsEthereal() && !IsFlying() && !IsJumping() && Ether())
+	{
+		const AuId deckId = LockEnvironmentQuery()->NavalDeckId();
+		UnlockEnvironmentQuery();
+		const DaAtom* ship = deckId.IsNull() ? nullptr : Ether()->FindNormalAtom(deckId);
+		if(ship && ship->ParentId() == ParentId())
+		{
+			m_LastNavalDeckTransform = ship->Transform();
+			const AuMatrix4x4 walker = Transform();
+			m_LastNavalWalkerLocation = walker.Translation();
+			deckPose = AuAtomPos(deckId, m_LastNavalDeckTransform.Inverse() * walker);
+		}
+	}
+
 	// Upate suit thruster state for client-side sound effects.
 	// Entity does not make suit thruster noise.
 	m_PersonLock.lockForWrite();
+	m_NavalDeckId = deckPose.ParentId();
+	m_NavalDeckDisplayPose = deckPose;
+	const bool releaseExpired = !m_ReleasedLadderShip.IsNull() && m_tmNavalLadderRelease.elapsed() >= d_MSecPerSec;
+	if(releaseExpired) m_ReleasedLadderShip = AuId();
 	m_uiActions &= ~ACT_SuitMask;	// Turn off the suit thruster and brake bits.
 	unsigned int acti = m_uiActions;
 	m_PersonLock.unlock();
+	if(releaseExpired)
+	{
+		InvalidateEnvironment();
+		if(IsAtRest() && !IsTouchingGround()) SetInMotion();
+	}
 
 	if(acti & (ACT_MoveMask|ACT_BrakeMask))
 	{
@@ -9692,7 +9839,7 @@ void DaPerson::ApplyMovement(unsigned int msElapsed)
 	}
 	DaVehicle* vehicle = dynamic_cast<DaVehicle*>(Parent());
 	if(vehicle)
-		vehicle->PositionTankTurret(*this);
+		vehicle->PositionVehicleTurret(*this);
 }
 
 void DaPerson::AnimateDeviceObjects(AuAtomRenderInfo& ari, const DaPerson* sceneAtom, const AuElapsedTimer& lastAnim)
@@ -15643,6 +15790,27 @@ bool DaPerson::CurrentWeaponIsShotgun(float& range, float& patternAngle) const
 	WeaponAtUsePos(CurrentItemPos(), CurrentItemSub(), weapon, ammoCur, ammoFull);
 	range = weapon.m_Range;
 	return weapon.m_CID == CID_Shotgun;
+}
+
+bool DaPerson::GrabNavalLadder()
+{
+	const auto* world = dynamic_cast<const DaWorldLL*>(Parent());
+	if(!world) return false;
+	DaAtomList peers;
+	world->ListNormalSubatoms(peers);
+	for(DaAtom* atom : peers)
+	{
+		const auto* ship = dynamic_cast<const DaVehicle*>(atom);
+		AuMatrix4x4 attachment;
+		if(!ship || !ship->FindNavalLadder(*this, attachment)) continue;
+		ChangePosAndOrient(AuAtomPos(world->Id(), attachment));
+		SetGeneralPose(AuPose::Ladder, false);
+		InvalidateEnvironment();
+		SetAtRest();
+		SetModified();
+		return true;
+	}
+	return false;
 }
 
 AuStation::TYPE DaPerson::EnterLegacyBuildingConsole(CONTROL_CONTEXT cc)

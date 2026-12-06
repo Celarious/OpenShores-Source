@@ -282,7 +282,8 @@ private:
 
 	void ClientPositionUpdate(bool atRest, float headTilt, AuAtomPos& pos, AuPose pose[DpBody::PS_Count], quint16 whichConsole,
 			quint16 stationId, quint8 seatIndex, AuPoint& vec, bool parentAlso, bool parentAtRest, AuAtomPos& parentPos,
-			AuPose parentPose[DpBody::PS_Count], quint16 parentWhichConsole, quint16 parentStationId, AuPoint& parentVec);
+			AuPose parentPose[DpBody::PS_Count], quint16 parentWhichConsole, quint16 parentStationId, AuPoint& parentVec,
+			const AuAtomPos& deckPose);
 
 	quint8 CreateAvatar(const QString& charname, const AuDNABase* dna, AuDNABase::CHROMATID chroma, HANDEDNESS hand,
 			const AuId& idHomeWorld, SCENARIO scenario, const AuTime& asteroidImpact, quint32 joinEmpire,

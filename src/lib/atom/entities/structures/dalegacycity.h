@@ -195,7 +195,7 @@ public:
 	void ListVehicleOrdnance(const DaVehicle& vehicle, AuItemHash& ordnance) const;
 	// Caller holds the vehicle's ammunition lock; commits the stock exchange
 	// before returning one owned ammunition item for the vehicle to load.
-	AuItem* ExchangeVehicleOrdnance(const DaVehicle& vehicle, const AuItem& requested, const AuOrdnance& previous);
+	AuItem* ExchangeVehicleOrdnance(const DaVehicle& vehicle, const AuItem* requested, const AuOrdnance& previous);
 	void ReceiveTaxLevy(double amount);
 	void ApplyWealthLevy(const AuLegacyCity::WealthLevyOrder& order);
 	bool Revolt(const QString& reason);

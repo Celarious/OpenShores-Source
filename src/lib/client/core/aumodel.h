@@ -122,7 +122,7 @@ private:
 	void SyncRemove(const AuId& parentId, const DaAtom* pSceneAtom);
 
 	// Sends a position update packet to the server if a scene sync has been received.
-	void TransmitPosition();
+	void TransmitPosition(const DaPerson& walker);
 
 signals:
 	void ControlPacketReady();

@@ -283,6 +283,10 @@ public:
 	{
 		return m_bIsStreaming;
 	}
+	inline void SetStreaming(bool streaming)
+	{
+		m_bIsStreaming = streaming;
+	}
 	inline void SetMaxRangeValue()
 	{
 		SetRangeValue(m_lMaxRange);

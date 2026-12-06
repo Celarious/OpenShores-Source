@@ -32,6 +32,7 @@ quint64 AuQueryEnvironment::MemoryUsage() const
 	mem += sizeof(m_AtmType);
 	mem += sizeof(m_BdCityId);
 	mem += sizeof(m_BdId);
+	mem += sizeof(m_NavalDeckId);
 	mem += sizeof(m_CapRoomId);
 	mem += StringMemoryUsage(m_CapRoomName);
 	mem += sizeof(m_CapRoomType);

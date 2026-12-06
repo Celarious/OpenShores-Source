@@ -7145,9 +7145,9 @@ bool DaWorldGasGiant::FilterDestinationLoc(DaAtom* moveAtom, const AuPoint& oldL
 	// Moving atom is inside the atmosphere.
 	double stopMove = 0;				// How much movement was stopped for collision damage.
 	int stopReason;
-	if(moveAtom->IsAtBd() || moveAtom->IsAtLegacyCityFloor())
+	if(moveAtom->UsesStructureFloor())
 	{
-		// Moving atom is in a building, could be on the roof.
+		// Limit altitude changes against the structure's floor and ceiling.
 		if(nuCgAlt <= oldCgAlt)
 		{
 			// Moving atom is losing altitude or staying at the same altitude.

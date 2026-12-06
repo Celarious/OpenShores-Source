@@ -292,6 +292,13 @@ private:
 
 private:
 	friend class AuLegacyFinanceTransfer;
+	// Local to movement simulation. A position correction between ticks breaks deck contact.
+	AuId m_NavalDeckId;
+	AuMatrix4x4 m_LastNavalDeckTransform;
+	AuPoint m_LastNavalWalkerLocation;
+	AuAtomPos m_NavalDeckDisplayPose; // Ship-relative pose reported to observers, guarded by m_PersonLock.
+	AuId m_ReleasedLadderShip;
+	AuElapsedTimer m_tmNavalLadderRelease;
 	QMutex m_LegacyStudioMovementMutex;
 	mutable QMutex                     m_LegacyFinanceMutex{QMutex::Recursive};
 	mutable QReadWriteLock				m_PersonLock;
@@ -993,6 +1000,7 @@ public:
 	// Returns AuStation::TYPE_Count if ship->CanEnterConsole fails at my current location.
 	AuStation::TYPE EnterConsole(DaCapsule* ship, CONTROL_CONTEXT cc);
 	AuStation::TYPE EnterLegacyBuildingConsole(CONTROL_CONTEXT cc);
+	bool GrabNavalLadder();
 
 	virtual AuId Father() const
 	{
@@ -1828,6 +1836,11 @@ public:
 	virtual void Tick(const AuElapsedTimer& last, const AuElapsedTimer& now);
 
 	virtual void TickMovement(const AuElapsedTimer& last);
+	AuAtomPos NavalDeckDisplayPose() const;
+	const DaVehicle* FriendlyNavalShipAboard() const;
+	bool SetNavalDeckDisplayPose(const AuAtomPos& pose);
+	bool BeginNavalLadderRelease();
+	bool UsingNavalLadderWell(const AuId& shipId) const;
 
 	virtual unsigned int IsTocker() const;
 

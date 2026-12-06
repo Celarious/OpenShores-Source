@@ -184,18 +184,20 @@ public:
 		Quad(BatchIndex(Material::BerthBottom), {x, Y, z}, {x, y, z}, {X, y, z}, {X, Y, z}, {0, 0, -1});
 	}
 
-	void Ladder()
+	void Ladder(float height = AuLegacyShip::DeckHeight)
 	{
 		// RenderLadder 180440a90: the texture supplies the rungs; the two
 		// narrow perpendicular planes supply the rail thickness.
 		--deck;
 		const float x = 1.834f, y = .9428090415f, pole = .7807637374921875f;
-		Quad(BatchIndex(Material::Ladder, -1, 0, true), {x, -y, -8}, {x, -y, 0},
-			{x, y, 0}, {x, y, -8}, {1, 0, 0});
+		const float repeats = height / AuLegacyShip::DeckHeight;
+		Quad(BatchIndex(Material::Ladder, -1, 0, true), {x, -y, -height}, {x, -y, 0},
+			{x, y, 0}, {x, y, -height}, {1, 0, 0}, {0, 0}, {0, repeats}, {1, repeats}, {1, 0});
 		const int rails = BatchIndex(Material::LadderPole, -1, 0, true);
 		for(int sign : {-1, 1})
-			Quad(rails, {x - .15f, sign * pole, -8}, {x - .15f, sign * pole, 0},
-				{x + .15f, sign * pole, 0}, {x + .15f, sign * pole, -8}, {0, float(sign), 0});
+			Quad(rails, {x - .15f, sign * pole, -height}, {x - .15f, sign * pole, 0},
+				{x + .15f, sign * pole, 0}, {x + .15f, sign * pole, -height}, {0, float(sign), 0},
+				{0, 0}, {0, repeats}, {1, repeats}, {1, 0});
 		++deck;
 	}
 
@@ -442,6 +444,15 @@ bool EquipmentSupported(int type)
 	case 76: case 98: case 99: case 141: return true;
 	default: return false;
 	}
+}
+
+Mesh BuildLadder(const QVector3D& top, float height)
+{
+	Mesh mesh;
+	EquipmentBuilder builder(mesh);
+	builder.origin = top;
+	builder.Ladder(height);
+	return mesh;
 }
 
 void AppendEquipment(const Design& design, Mesh& mesh)

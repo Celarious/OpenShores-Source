@@ -188,6 +188,7 @@
 #include "ddsiteproperties.h"
 #include "dgdata.h"
 #include "dicontrolinput.h"
+#include "audialog.h"
 #include "dtgl.h"
 #include "dttarget.h"
 #include <QAction>
@@ -196,6 +197,8 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QKeyEvent>
+#include <QLabel>
+#include <QToolButton>
 #include <QMenu>
 #include <QMainWindow>
 #include <QMessageBox>
@@ -205,6 +208,7 @@
 #include <QtMath>
 #include <QToolTip>
 #include <QToolBar>
+#include <QVBoxLayout>
 #include <QWheelEvent>
 
 // Switches useful for testing.
@@ -1334,9 +1338,7 @@ QString AuViewButton::Tip(const QString& tipBase) const
 
 bool AuViewButton::IsHidden(SCENE_CONTEXT sceneContext, bool hasEmpire, bool includeUserSettings) const
 {
-	if(m_Id == VB_GovernPatents && g_Au.IsLegacyGeneration())
-		return true;
-	if(g_Au.IsLegacyGeneration() && (m_Id == VB_SpacecraftDesignExchange || m_Id == VB_BdDesignExchange))
+	if(g_Au.IsLegacyGeneration() && (m_Id == VB_SpacecraftDesignExchange || m_Id == VB_BdDesignExchange || m_Id == VB_GovernPatents || m_Id == VB_SpacecraftShipments))
 		return true;
 	if(includeUserSettings && g_AuClient.ViewButtonHidden(m_Id))
 		return true;
@@ -2339,6 +2341,7 @@ void AuDesignerView::RenderScene()
 	AnimateScene();									// Position everybody for the snapshot and reset the scene animate time.
 	DaPerson* sceneAtom;
 	const bool sceneStarted = StartScene(&sceneAtom);
+	UpdateNavalTurretSelector(sceneStarted && !IsSceneLoading() ? sceneAtom : nullptr);
 	if(sceneStarted)
 	{
 		// We have a scene atom.
@@ -5584,6 +5587,100 @@ void AuDesignerView::ProcessControls()
 	ResetActiveKeyTimes();
 }
 
+void AuDesignerView::UpdateNavalTurretSelector(const DaPerson* person)
+{
+	const auto* ship = person ? person->FriendlyNavalShipAboard() : nullptr;
+	const AuId shipId = ship ? ship->Id() : AuId();
+	if(shipId != m_NavalGunneryShip)
+	{
+		if(m_NavalTurretSelector) m_NavalTurretSelector->reject();
+		m_NavalGunneryShip = shipId;
+		// Refresh the spacecraft button and discard any open spacecraft submenu.
+		if(m_ViewButtonNear == AuViewButton::VB_Spacecraft) m_ViewButtonNear = AuViewButton::VB_Invalid;
+		for(auto it = m_ViewButtons.begin(); it != m_ViewButtons.end();)
+		{
+			if(it->m_Parent == AuViewButton::VB_Spacecraft)
+			{
+				it = m_ViewButtons.erase(it);
+				continue;
+			}
+			if(it->m_Id == AuViewButton::VB_Spacecraft)
+			{
+				it->m_Tip = ship ? tr("<b>Naval Turrets</b> %2") : QString();
+				it->m_Texture = ship ? m_RenderInfo->re->CreateTextureFromBitmap(STATIC_TEXTURE_ID,
+					"VBNavalTurrets", ":data/c_NavalShip.png", GL_LINEAR, GL_LINEAR, false, 1) : 0;
+			}
+			++it;
+		}
+	}
+	m_NavalSelectedTurret = ship ? ship->ControlledTurret(*person) : -1;
+}
+
+bool AuDesignerView::ToggleNavalTurretSelector()
+{
+	if(m_NavalGunneryShip.IsNull() || IsSceneLoading()) return false;
+	if(m_NavalTurretSelector)
+	{
+		m_NavalTurretSelector->reject();
+		return true;
+	}
+	auto* dialog = new AuDialog(this);
+	dialog->setAttribute(Qt::WA_DeleteOnClose);
+	dialog->setAuDlgTitle(tr("Ship management"));
+	dialog->setAuDlgIcon(QIcon(":data/c_NavalShip.png"));
+	const QSize selectorSize(263, 800); // Fixed panel width and height in UI pixels.
+	const QPixmap chart = QPixmap(":data/NavalSelector.png").scaled(selectorSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+	const QTransform outlineTransform = QTransform::fromScale(selectorSize.width() / 120.0, selectorSize.height() / 322.0);
+
+	auto* plan = new QLabel(dialog);
+	plan->setFixedSize(chart.size());
+	plan->setPixmap(chart);
+	const int markerY[] = {80, 102, 240};
+	const int radius = qMax(1, qRound(9 * qMin(outlineTransform.m11(), outlineTransform.m22())));
+	for(int i = 0; i < 3; ++i)
+	{
+		const int turret = i + 1;
+		auto* marker = new QToolButton(plan);
+		marker->setAccessibleName(tr("Turret %1").arg(turret));
+		const QPoint center = outlineTransform.map(QPoint(60, markerY[i]));
+		marker->setGeometry(center.x() - radius, center.y() - radius, 2 * radius, 2 * radius);
+		marker->setCheckable(true);
+		marker->setChecked(turret == m_NavalSelectedTurret);
+		marker->setFocusPolicy(Qt::NoFocus);
+		marker->setStyleSheet(QStringLiteral("QToolButton { border: 2px solid #aec6ce; border-radius: %1px; background: #425960; }"
+			"QToolButton:hover, QToolButton:focus { background: #70939b; border-image: none; } QToolButton:checked { background: #d9aa55; }").arg(radius));
+		connect(marker, &QToolButton::clicked, dialog, [dialog, turret]() { dialog->done(turret); });
+	}
+	auto* layout = new QVBoxLayout;
+	layout->setContentsMargins(8,16,8,8);
+
+	auto* info = new QLabel(tr("Click a circle to control that turret."), dialog);
+	info->setFixedWidth(plan->width());
+	info->setWordWrap(true);
+	info->setAlignment(Qt::AlignCenter);
+
+	layout->addWidget(info, 0, Qt::AlignHCenter);
+	layout->addSpacing(32);
+	layout->addWidget(plan, 0, Qt::AlignCenter);
+	dialog->setAuDlgLayout(layout);
+	dialog->layout()->setSizeConstraint(QLayout::SetFixedSize);
+
+	const AuId shipId = m_NavalGunneryShip;
+	m_NavalTurretSelector = dialog;
+	connect(dialog, &QDialog::finished, this, [this, shipId](int turret)
+	{
+		m_NavalTurretSelector = nullptr;
+		if(turret < 1 || turret > 3 || shipId != m_NavalGunneryShip) return;
+		DiControlInputArray controls;
+		controls.append(DiControlInput(turret, DaVehicle::CI_SelectNavalTurret));
+		auApp->ProcessControlInput(shipId, controls, AuGearPos(), 0, 0);
+	});
+	m_bFreeMouse = true;
+	ReleaseMouse();
+	dialog->show();
+	return true;
+}
+
 // Process controls that affect the scene atom.
 // The scene has been locked.
 // This is called by the AuModel thread.
@@ -5710,12 +5807,15 @@ void AuDesignerView::ProcessAtomControls(DaPerson* sceneAtom)
 	{
 		qint16 panelId = 0;
 		AuPoint panelLocation, hitLocation;
-		DaSc* doorShip = dynamic_cast<DaSc*>(FindControlAt(sceneAtom, rect().center(), panelId, panelLocation, hitLocation));
-		if(doorShip && doorShip->IsLegacyDebug() && doorShip->IsDoorIndexValid(quint16(panelId)))
+		DaAtom* target = FindControlAt(sceneAtom, rect().center(), panelId, panelLocation, hitLocation);
+		const DaSc* spacecraft = dynamic_cast<const DaSc*>(target);
+		const DaVehicle* vehicle = dynamic_cast<const DaVehicle*>(target);
+		if((spacecraft && spacecraft->IsLegacyDebug() && spacecraft->IsDoorIndexValid(quint16(panelId)))
+			|| (vehicle && vehicle->IsNavalDoorPanel(panelId)))
 		{
 			DiControlInputArray doorControls;
-			doorShip->SampleControlPanelInput(panelId, panelLocation, doorControls, false);
-			auApp->ProcessControlInput(doorShip->Id(), doorControls, gearPos, 0, 0);
+			target->SampleControlPanelInput(panelId, panelLocation, doorControls, false);
+			auApp->ProcessControlInput(target->Id(), doorControls, gearPos, 0, 0);
 			aActiveControls.RemoveId(DaPerson::CI_EnterExit);
 		}
 	}
@@ -7170,7 +7270,7 @@ void AuDesignerView::UpdateTarget(DaPerson* sceneAtom, bool descAlso)
 		//qDebug() << "AuDesignerView::UpdateTarget sighting...";
 		float shotgunRange, spreadAngle;
 		const DaVehicle* vehicle = dynamic_cast<const DaVehicle*>(sceneAtom->Parent());
-		if(vehicle && vehicle->IsTankGunnerSeat(sceneAtom->VehicleSeatIndex()))
+		if(vehicle && vehicle->ControlledTurret(*sceneAtom) >= 0)
 			sightedAtom = sceneAtom->SightTargetInSight(sightedLoc, sightedPart, sightedShield);
 		else if(sceneAtom->CurrentWeaponIsShotgun(shotgunRange, spreadAngle))
 			sightedAtom = sceneAtom->SightShotgunTarget(sightedLoc, sightedPart, sightedShield, shotgunRange, spreadAngle);
@@ -9519,6 +9619,7 @@ void AuDesignerView::CreateOldSidebar()
 		{AuViewButton::VB_Mail, "ToggleMail.png", QT_TR_NOOP("Mail"), QT_TR_NOOP("Read and send mail.")},
 		{AuViewButton::VB_Comm, "Comm.png", QT_TR_NOOP("Comm"), QT_TR_NOOP("Communicate with players, spacecraft and cities.")},
 		{AuViewButton::VB_SpacecraftMission, "GovSpacecraft.png", QT_TR_NOOP("Spacecraft Mission"), QT_TR_NOOP("View and configure the spacecraft mission.")},
+		{AuViewButton::VB_Spacecraft, "c_NavalShip.png", QT_TR_NOOP("Naval Turrets"), QT_TR_NOOP("Select a naval ship turret.")},
 		{AuViewButton::VB_UnitOrders, "CommRecruit.png", QT_TR_NOOP("Unit Orders"), QT_TR_NOOP("Give orders to your crew and troops.")},
 		{AuViewButton::VB_UnitOrders, "c_PowerArmor.png", QT_TR_NOOP("Unit Equipment"), QT_TR_NOOP("Manage unit equipment in the Unit Orders window.")},
 		{AuViewButton::VB_Gear, "Inventory.png", QT_TR_NOOP("Personal Equipment"), QT_TR_NOOP("Manage your personal inventory and equipment.")},
@@ -9604,6 +9705,8 @@ void AuDesignerView::UpdateOldSidebar()
 	{
 		if(!action->data().isValid()) continue;
 		const int id = action->data().toInt();
+		if(id == AuViewButton::VB_Spacecraft) action->setVisible(!m_NavalGunneryShip.IsNull());
+		if(id == AuViewButton::VB_SpacecraftMission) action->setVisible(m_NavalGunneryShip.IsNull());
 		bool available;
 		if(id == OldSidebarSpawnTie || id == OldSidebarLabor || id == OldSidebarDemolish)
 			available = !m_LegacySceneInterface && SceneContext() == SCENE_Universe;
@@ -10085,6 +10188,7 @@ void AuDesignerView::RenderViewButtons()
 			break;
 
 		case AuViewButton::VB_Spacecraft:
+			if(!m_NavalGunneryShip.IsNull()) break;
 			{
 				// NOTE: These are listed in reverse order because they are prepended to the list one by one.
 				class AuViewButton subItems[] =

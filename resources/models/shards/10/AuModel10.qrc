@@ -8,5 +8,8 @@
 	<file>data/mMineMachinery.png</file>
 	<file>data/mCommercialShip.3dsN</file>
 	<file>data/mCommercialShip.png</file>
+	<file>data/mNavalShip.3dsN</file>
+	<file>data/mNavalShip.png</file>
+	<file>data/mNavalShip_Collision.3ds</file>
 </qresource>
 </RCC>

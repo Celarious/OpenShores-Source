@@ -958,8 +958,11 @@ void DtSceneServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				parentAtRest = hasWhat & 0x2000;
 			}
 
-			ClientPositionUpdate(atRest, headTilt, pos, pose, whichConsole, stationId, seatIndex, vec, parentAlso, parentAtRest,
-					parentPos, parentPose, parentWhichConsole, parentStationId, parentVec);
+			AuAtomPos deckPose;
+			if(g_Au.IsLegacyGeneration() && !block.atEnd()) deckPose.Rx(block);
+			if(block.status() == QDataStream::Ok)
+				ClientPositionUpdate(atRest, headTilt, pos, pose, whichConsole, stationId, seatIndex, vec, parentAlso, parentAtRest,
+					parentPos, parentPose, parentWhichConsole, parentStationId, parentVec, deckPose);
 		}
 		break;
 
@@ -3153,7 +3156,7 @@ void DtSceneServer::SwitchToCharacter(const AuId& personId)
 void DtSceneServer::ClientPositionUpdate(bool atRest, float headTilt, AuAtomPos& pos, AuPose pose[DpBody::PS_Count],
 		quint16 whichConsole, quint16 stationId, quint8 seatIndex, AuPoint& vec, bool parentAlso, bool parentAtRest,
 		AuAtomPos& parentPos, AuPose parentPose[DpBody::PS_Count], quint16 parentWhichConsole, quint16 parentStationId,
-		AuPoint& parentVec)
+		AuPoint& parentVec, const AuAtomPos& deckPose)
 {
 	if(pos.ParentId().IsNull())
 	{
@@ -3189,6 +3192,15 @@ void DtSceneServer::ClientPositionUpdate(bool atRest, float headTilt, AuAtomPos&
 		// Locate the person unit.
 		DaPerson* person = dynamic_cast<DaPerson*>(system->FindIdRecursive(m_idUnit));
 		DaAtom* requestedParent = system->FindIdRecursive(pos.ParentId());
+		// Naval gunner attachment is controlled by selection and CI_EnterExit. Ignore old movement reports across either transition.
+		if(person && g_Au.IsLegacyGeneration())
+		{
+			const auto* current = dynamic_cast<const DaVehicle*>(person->Parent());
+			const auto* requested = dynamic_cast<const DaVehicle*>(requestedParent);
+			const bool reportsGunner = seatIndex == 1 && requested && requested->CommodityId() == CID_NavalShip;
+			if(reportsGunner ? requested->ControlledTurret(*person) <= 0 : current && current->ControlledTurret(*person) > 0)
+				person = nullptr; // Still record this packet as the baseline for decoding subsequent deltas.
+		}
 		if(person)
 		{
 			QMutexLocker movement(g_Au.IsLegacyGeneration() ? &person->LegacyStudioMovementMutex() : nullptr);
@@ -3444,6 +3456,8 @@ void DtSceneServer::ClientPositionUpdate(bool atRest, float headTilt, AuAtomPos&
 
 						bool wasJumping = person->IsJumping();
 						AuPoint jumpVector = person->JumpVectorFromCurrentPose();
+						if(curPose.IsLadder() && !nuPose.IsLadder())
+							person->BeginNavalLadderRelease();
 						if(person->HasDNA3())
 							person->SetPoses3(pose, stationId, whichConsole);
 						else
@@ -3498,11 +3512,34 @@ void DtSceneServer::ClientPositionUpdate(bool atRest, float headTilt, AuAtomPos&
 							vehicle->SetControlled(AuId());		// Release client control of vehicle.
 					}
 				}
-				// Apply tank aim after the frame's rotation, head tilt and seat index
+				// Apply gunner aim after the frame's rotation, head tilt and seat index
 				// are all current. This never grants the gunner control of the hull.
-				DaVehicle* tank = dynamic_cast<DaVehicle*>(person->Parent());
-				if(tank)
-					tank->PositionTankTurret(*person);
+				DaVehicle* aimVehicle = dynamic_cast<DaVehicle*>(person->Parent());
+				if(aimVehicle)
+					aimVehicle->PositionVehicleTurret(*person);
+				AuAtomPos displayPose;
+				if(!deckPose.ParentId().IsNull() && !parentAlso && !person->IsFlying() && !person->IsJumping()
+					&& FiniteLegacyPoint(deckPose.Translation()) && FiniteLegacyPoint(deckPose.Rotation()))
+				{
+					const auto* ship = dynamic_cast<const DaVehicle*>(ether.FindNormalAtom(deckPose.ParentId()));
+					if(ship && ship->CommodityId() == CID_NavalShip && ship->Parent() == requestedParent)
+					{
+						const AuMatrix4x4 hull = ship->Transform();
+						const AuPoint aboard = hull.Project(deckPose.Translation());
+						const auto* deck = ship->NavalExteriorAt(*person, aboard);
+						AuBox bounds;
+						if(deck && ship->RoughExtents(bounds) && pos.Translation().Distance(hull.Translation()) <= bounds.RoughRadius() + 12.)
+						{
+							AuPoint normal;
+							const double floor = deck->HeightAboveFloor(deckPose.Translation(), AuPoint(0,0,1), normal);
+							const double groundHeight = person->GroundHeightAboveCG();
+							if((!normal.IsZero() && std::abs(floor - groundHeight) < 1.)
+								|| ship->InNavalLadderWell(deckPose.Translation(), groundHeight, person->UsingNavalLadderWell(ship->Id())))
+								displayPose = deckPose;
+						}
+					}
+				}
+				if(person->SetNavalDeckDisplayPose(displayPose)) personChanged = true;
 				if(personChanged)
 					person->SetModified();
 

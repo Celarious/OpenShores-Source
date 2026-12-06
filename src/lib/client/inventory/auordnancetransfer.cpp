@@ -284,6 +284,13 @@ void AuOrdnanceTransfer::UpdateContents()
 				m_MyPic->setPixmap(QPixmap(":data/APCPic.png"));
 				m_WeaponCID = vehicle->CommodityId();
 				break;
+			case CID_NavalShip:
+				if(g_Au.IsLegacyGeneration())
+				{
+					m_WeaponCID = vehicle->CommodityId();
+					m_MyPic->setPixmap(QPixmap(g_Au.CommodityBitmapName(m_WeaponCID)));
+				}
+				break;
 			case CID_Tank:
 					m_MyPic->setPixmap(QPixmap(":data/c_Tank.png"));
 					m_GunPic->setPixmap(QPixmap(":data/c_Tank.png"));
@@ -312,7 +319,7 @@ void AuOrdnanceTransfer::UpdateContents()
 			INDUSTRYID iid = vehicle->InIndustry();
 			if(const DaLegacyCity* city = vehicle->OrdnanceCity())
 			{
-				m_OtherPic->setPixmap(QPixmap(":data/c_Tank.png"));
+				m_OtherPic->setPixmap(QPixmap(g_Au.CommodityBitmapName(m_WeaponCID)));
 				m_OtherDesc->setText(city->Name());
 				loaderId = city->Id();
 			}
@@ -428,8 +435,8 @@ void AuOrdnanceTransfer::UpdateContents()
 	bool showDesc = true;	// True to show generic tips. Set false if we display anything useful.
 
 	bool vehicleOk = m_WeaponCID != CID_Invalid;
-	const bool tankGunsOnly = g_Au.IsLegacyGeneration() && m_WeaponCID == CID_Tank;
-	bool ordOk = vehicleOk && !tankGunsOnly && !DbCommodity::IsTurretModule(m_WeaponCID) &&
+	const bool turretGunsOnly = DaVehicle::UsesTurretGuns(m_WeaponCID);
+	bool ordOk = vehicleOk && !turretGunsOnly && !DbCommodity::IsTurretModule(m_WeaponCID) &&
 		!DbCommodity::IsBayWeaponModule(m_WeaponCID);
 	if(vehicleOk || ordOk)
 		showDesc = false;
@@ -446,7 +453,7 @@ void AuOrdnanceTransfer::UpdateContents()
 	m_Ord1Pic->setVisible(ordOk);
 
 	bool locationOk = !loaderId.IsNull();
-	if(tankGunsOnly && !locationOk)
+	if(turretGunsOnly && !locationOk)
 	{
 		m_LoaderId = AuId();
 		m_OrdnanceTable->setRowCount(0);
@@ -513,10 +520,9 @@ void AuOrdnanceTransfer::OrdnanceReceived(const QByteArray& ba)
 	for(AuItemHash::const_iterator ii = ord.begin(); ii != ord.end(); ii++)
 	{
 		// Filter ammo that cannot be loaded by the player's current weapon.
-		if(!DbCommodity::IsAmmunitionForWeapon(m_WeaponCID, (*ii).second->CommodityId()))
-			continue;
-		if(g_Au.IsLegacyGeneration() && m_WeaponCID == CID_Tank &&
-			!DaVehicle::MaxWeaponRounds(CID_Tank, (*ii).second->CommodityId()))
+		const COMMODITYID ammo = (*ii).second->CommodityId();
+		if(DaVehicle::UsesTurretGuns(m_WeaponCID) ? !DaVehicle::MaxWeaponRounds(m_WeaponCID, ammo)
+			: !DbCommodity::IsAmmunitionForWeapon(m_WeaponCID, ammo))
 			continue;
 
 		m_OrdnanceTable->insertRow(0);
@@ -592,16 +598,18 @@ void AuOrdnanceTransfer::OrdnanceReceived(const QByteArray& ba)
 			break;
 
 		case CID_Tank:
+		case CID_NavalShip:
 			if(g_Au.IsLegacyGeneration())
 			{
-				rack = ":data/c_Tank.png";
-				tip = tr("Loads into both tank barrels.");
-				roundsCount = DaVehicle::MaxWeaponRounds(CID_Tank, (*ii).second->CommodityId());
-				rtip = tr("%L1 rounds when loaded; each paired shot uses two rounds.").arg(roundsCount);
+				rack = g_Au.CommodityBitmapName(m_WeaponCID);
+				tip = tr("Loads the turret guns.");
+				const int shots = m_WeaponCID == CID_NavalShip ? 3 : 2;
+				roundsCount = DaVehicle::MaxWeaponRounds(m_WeaponCID, (*ii).second->CommodityId());
+				rtip = tr("%L1 rounds when loaded. Each volley uses %2 rounds.").arg(roundsCount).arg(shots);
 				rounds = QString("%L1").arg(roundsCount);
 				if(DbCommodity::IsEnergyWeapon((*ii).second->CommodityId()))
 				{
-					rtip = tr("%L1 energy charges when loaded; each paired shot uses two charges. Recharge uses vehicle fuel.").arg(roundsCount);
+					rtip = tr("%L1 charges when loaded. Each volley uses %2 charges. Recharge uses vehicle fuel.").arg(roundsCount).arg(shots);
 					rounds = QString("%L1e").arg(roundsCount);
 				}
 				break;
@@ -679,9 +687,9 @@ void AuOrdnanceTransfer::OrdnanceSelected()
 			m_OrdnancePic->hide();
 		}
 
-		if(g_Au.IsLegacyGeneration() && m_WeaponCID == CID_Tank)
+		if(DaVehicle::UsesTurretGuns(m_WeaponCID))
 		{
-			m_LoadGun->setVisible(item && DaVehicle::MaxWeaponRounds(CID_Tank, item->CommodityId()) > 0);
+			m_LoadGun->setVisible(item && DaVehicle::MaxWeaponRounds(m_WeaponCID, item->CommodityId()) > 0);
 			m_SelectAmmo->hide();
 			m_LoadOrd0->hide();
 			m_LoadOrd1->hide();
@@ -755,8 +763,8 @@ void AuOrdnanceTransfer::LoadSelectedOrdnance(DaVehicle::WEAPON_RACK rack)
 	AuItem* item = AuItem::Unpack(selitems.first()->data(Qt::UserRole).toByteArray());
 	if(!item)
 		return;
-	if(g_Au.IsLegacyGeneration() && m_WeaponCID == CID_Tank &&
-		(rack != DaVehicle::RACK_Gun || !DaVehicle::MaxWeaponRounds(CID_Tank, item->CommodityId())))
+	if(DaVehicle::UsesTurretGuns(m_WeaponCID) &&
+		(rack != DaVehicle::RACK_Gun || !DaVehicle::MaxWeaponRounds(m_WeaponCID, item->CommodityId())))
 	{
 		delete item;
 		return;

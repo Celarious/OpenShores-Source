@@ -3645,6 +3645,21 @@ public:
 		return v;
 	}
 
+	// World movement uses the floor distance here instead of following the terrain beneath it.
+	inline bool UsesStructureFloor() const
+	{
+		const bool v = LockEnvironmentQuery()->m_Environment & (EB_AtBd | EB_LegacyCityFloor | EB_NavalDeck);
+		UnlockEnvironmentQuery();
+		return v;
+	}
+
+	inline bool IsAboveNavalDeck() const
+	{
+		const bool v = LockEnvironmentQuery()->m_Environment & EB_NavalDeck;
+		UnlockEnvironmentQuery();
+		return v;
+	}
+
 	inline bool IsInsideLegacyBuilding() const
 	{
 		bool v = LockEnvironmentQuery()->IsInsideLegacyBuilding();
@@ -3793,6 +3808,10 @@ protected:
 	// 'pHit', 'hitLoc' and 'hitNormal' are output parameters set if I hit another atom.
 	virtual COLLISION_TYPE CheckCollisionRelativeToAtom(DaAtom* pParent, const AuPoint &foldloc, const AuPoint &fnuloc,
 			DaAtom*& pHit, AuPoint& hitLoc, AuPoint& hitNormal, const AuBox& fMoveExt);
+
+private:
+	COLLISION_TYPE CheckPeerCollisions(DaAtom* parent, const AuPoint& oldLoc, const AuPoint& newLoc,
+		DaAtom*& hit, AuPoint& hitLoc, AuPoint& hitNormal, const AuBox& moveExt, const DaAtomList* resolvedNavalShips);
 
 public:
 	// Override to decide when a subatom has departed this atom. Used by AuStory when placing nu characters, so a building's site

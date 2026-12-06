@@ -176,7 +176,7 @@ void AuModel::run()
 					PreserveScenePosition(sceneRef);
 
 					// Transmit current position report to server.
-					TransmitPosition();
+					TransmitPosition(*sceneRef);
 				}
 				m_LastTick = tnow;
 			}
@@ -265,41 +265,63 @@ void AuModel::run()
 					DaAtom* dAtom = *it;
 					Q_ASSERT(dAtom);
 					DaAtom* mAtom = m_Ether.FindAtom(dAtom->Id());
+					// Pose a remote walker using the same hull transform that this scene will draw.
+					const DaPerson* remote = g_Au.IsLegacyGeneration() && dAtom != sceneRef
+						? dynamic_cast<const DaPerson*>(dAtom) : nullptr;
+					AuAtomPos displayPos;
+					if(remote)
+					{
+						displayPos = remote->Pos();
+						const AuAtomPos aboard = remote->NavalDeckDisplayPose();
+						const DaAtom* hull = aboard.ParentId().IsNull() ? nullptr : ether.FindNormalAtom(aboard.ParentId());
+						if(hull && hull->ParentId() == displayPos.ParentId())
+							displayPos.SetTransform(hull->Transform() * aboard.Transform());
+					}
 					if(mAtom)
 					{
 						// The atom is already present in the model so update it if it has changed.
 						// We must always update the scene atom and the atom it is controlling because local smoothing touches
 						// the modify time.
-						if(mAtom->CompareModifyTime(dAtom->ModifyTime()) != 0 || dAtom == sceneRef || dAtom == sceneControl)
+						bool changed = mAtom->CompareModifyTime(dAtom->ModifyTime()) != 0 || dAtom == sceneRef || dAtom == sceneControl;
+						if(!changed && dAtom->AtomType() == DaAtom::ATOM_Vehicle)
+						{
+							// A local control input and its server reply can share a millisecond.
+							const auto* vehicle = static_cast<const DaVehicle*>(dAtom);
+							changed = vehicle->CommodityId() == CID_NavalShip
+								&& vehicle->NavalOpenDoors() != static_cast<const DaVehicle*>(mAtom)->NavalOpenDoors();
+						}
+						if(changed)
 						{
 							// We must get the parent of the model atom to know its row index.
 							// Change parent if necessary.
-							if(mAtom->ParentId() != dAtom->ParentId())
+							const bool parentChanged = mAtom->ParentId() != dAtom->ParentId();
+							if(parentChanged)
 							{
 								// The parent of the atom has changed.
 								mAtom->ChangePos(mAtom->Pos());
 								mAtom->InvalidateEnvironment();
-
-								// Refresh the model atom using the data atom before notifying the view.
-								mAtom->Refresh(dAtom, 0);
+							}
+							mAtom->Refresh(dAtom, 0);
+							if(remote && mAtom->Pos() != displayPos) mAtom->ChangePos(displayPos);
+							if(parentChanged)
 								g_AuClient.SyncAtomParentChanged(mAtom);
-								dAtom->RefreshComplete();
-								mAtom->RefreshComplete();	// Safe to do now because the client made a clone.
-							}
 							else
-							{
-								// Refresh the model atom using the data atom.
-								mAtom->Refresh(dAtom, 0);
 								g_AuClient.SyncAtomChanged(mAtom);
-								dAtom->RefreshComplete();
-								mAtom->RefreshComplete();	// Safe to do now because the client made a clone.
-							}
+							dAtom->RefreshComplete();
+							mAtom->RefreshComplete();	// Safe to do now because the client made a clone.
+						}
+						else if(remote && mAtom->Pos() != displayPos)
+						{
+							mAtom->ChangePos(displayPos);
+							g_AuClient.SyncAtomChanged(mAtom);
+							mAtom->RefreshComplete();
 						}
 					}
 					else
 					{
 						// The atom is not present in the model so add it.
 						DaAtom* newsub = dAtom->Clone();
+						if(remote) newsub->ChangePos(displayPos);
 						newsub->ConnectSignals();
 						m_Ether.AddAtom(newsub);
 
@@ -459,7 +481,7 @@ void AuModel::ConnectionEstablished()
 	g_Au.UnlockEtheriumDelete();
 }
 
-void AuModel::TransmitPosition()
+void AuModel::TransmitPosition(const DaPerson& walker)
 {
 	if(!auApp->SceneSyncReset())
 		return;
@@ -564,7 +586,8 @@ void AuModel::TransmitPosition()
 
 	// Transmit the position report to the server.
 	auApp->SendPosition(hasWhat, m_PrevHeadTilt, m_PrevPos, m_PrevPose, m_PrevWhichConsole, m_PrevStationId, m_PrevVec,
-			m_PrevSeatIndex, m_PrevParentPos, m_PrevParentPose, m_PrevParentWhichConsole, m_PrevParentStationId, m_PrevParentVec);
+			m_PrevSeatIndex, m_PrevParentPos, m_PrevParentPose, m_PrevParentWhichConsole, m_PrevParentStationId, m_PrevParentVec,
+			walker.NavalDeckDisplayPose());
 	m_PosLock.unlock();
 }
 
@@ -733,7 +756,7 @@ void AuModel::RestoreScenePosition(DaPerson* sceneAtom)
 		// We can get the correct seat index from the parent vehicle based on my position.
 		int seatIndex;
 		DaVehicle* vehicle = dynamic_cast<DaVehicle*>(sceneAtom->Parent());
-		if(vehicle)
+		if(vehicle && !(vehicle->CommodityId() == CID_NavalShip && g_Au.IsLegacyGeneration()))
 			seatIndex = vehicle->SeatAt(sceneAtom->Location());
 		else
 			seatIndex = m_PosSeatIndex;

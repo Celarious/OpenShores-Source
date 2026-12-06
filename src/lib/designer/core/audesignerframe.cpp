@@ -1061,6 +1061,7 @@ void AuDesignerFrame::ToggleBuildingUi()
 
 void AuDesignerFrame::ToggleSpacecraftUi()
 {
+	if(m_View && m_View->ToggleNavalTurretSelector()) return;
 	if(m_SpacecraftDock && m_SpacecraftDockFree)
 	{
 		if(m_View && m_View->SceneContext() == SCENE_Designer)
