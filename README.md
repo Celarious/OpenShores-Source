@@ -10,6 +10,8 @@ Support David by purchasing [Hazeron Starship on Steam](https://store.steampower
 
 Shores of Hazeron is copyright © 2026 **Hazeron Freehold LLC**. See [LICENSE](LICENSE) for usage and distribution terms. You can find the original source repository provided by David [here](https://github.com/Hazeron-Freehold-LLC/Shores-of-Hazeron).
 
+Please check out the main OpenShores server [here!](https://github.com/Open-Shores/OpenShoresMain)
+
 Original project notes: [README-legacy.md](README-legacy.md).
 
 ## Requirements
