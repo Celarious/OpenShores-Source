@@ -11223,7 +11223,6 @@ void AuAtomInterface::OrdnanceList(AuId& loaderId, AuItemHash& ordnance)
 void AuAtomInterface::CollectStarMapData(quint32 empireId, AuStarMapData& starMap, int query, GALAXY gal, const AuId& sectorId,
 		unsigned int range, const AuId& personSystemId)
 {
-	// Find every solar system that has been explored by the empire.
 	GALAXY cengal;
 	AuPoint cenloc;
 	AuEther& ether = g_Au.LockEtheriumDelete();
@@ -11248,7 +11247,10 @@ void AuAtomInterface::CollectStarMapData(quint32 empireId, AuStarMapData& starMa
 		break;
 	}
 	DaAtomList systems;
-	ether.ListNormalSolarSystems(systems);
+	if(query == 2 && range == 0)
+		ether.ListNormalSubatoms(sectorId, systems);
+	else
+		ether.ListNormalSolarSystems(systems);
 	for(DaAtomList::const_iterator ai = systems.cbegin(); ai != systems.cend(); ai++)
 	{
 		const DaSolarSystem* rootSystem = dynamic_cast<const DaSolarSystem*>(*ai);
