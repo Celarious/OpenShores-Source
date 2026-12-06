@@ -2609,6 +2609,7 @@ void AuStarMapGL::initializeGL()
 		makeCurrent();
 	}
 	m_RenderInfo = new AuAtomRenderInfo(this, 0, *m_MM, *m_ModelCache, m_FontMedium);
+	// The map's four shader programs are independent of scene lighting and shadow settings.
 	m_RenderInfo->InitializeGL(true);
 	connect(context(), &QOpenGLContext::aboutToBeDestroyed, this, &AuStarMapGL::ReleaseGLResources, Qt::DirectConnection);
 
@@ -2783,8 +2784,6 @@ bool AuStarMapGL::PrepareNextStep()
 
 void AuStarMapGL::paintGL()
 {
-	if(m_RenderInfo && m_RenderInfo->re)
-		m_RenderInfo->re->GLSL().RebuildIfStale();
 	//qDebug() << "AuStarMapGL::paintGL";
 	m_RenderInfo->re->glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 	if(m_Preparing)
