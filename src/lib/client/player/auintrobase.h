@@ -12,6 +12,7 @@
 #include "audnabase.h"
 #include "auid.h"
 #include "auspecies.h"
+#include <QElapsedTimer>
 //#include <QVideoWidget>
 #include <QWidget>
 
@@ -55,7 +56,7 @@ private:
 	//QMediaPlayer*						m_Player;
 	//QMediaPlaylist*						m_Playlist;
 	QImage								m_SplashImage;
-	int									m_YPos;
+	QElapsedTimer						m_CreditsClock;
 
 public:	// Constructors
 	AuIntroBase(QWidget* parent=0);

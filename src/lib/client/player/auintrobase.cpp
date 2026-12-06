@@ -50,7 +50,6 @@ AuIntroBase::AuIntroBase(QWidget* parent) : QWidget(parent)	//QVideoWidget(paren
 	//m_Playlist = 0;
 
 	m_CreditsHt = -1;
-	m_YPos = 0;
 
 	QString copy;
 	if(QString(AuUtil::CopyrightYear()) == QString("2022"))
@@ -148,14 +147,15 @@ void AuIntroBase::paintEvent(QPaintEvent* pe)
 		}
 
 		int xpos = 24;
-		int ypos = m_YPos + height();
 		int ht3 = height()/3;
 		if(ht3 == 0)
 			return;
 		int ht23 = ht3 + ht3;	// 2/3
-		m_YPos -= 1;
-		if(m_YPos < -(m_CreditsHt + ht23))
-			m_YPos = 0;
+		if(!m_CreditsClock.isValid())
+			m_CreditsClock.start();
+		const int msPerPixel = 66;	// Original idle scroll speed.
+		const int cyclePixels = m_CreditsHt + ht23 + 1;
+		int ypos = height() - int((m_CreditsClock.elapsed() / msPerPixel) % cyclePixels);
 		for(QStringList::const_iterator sit = m_Credits.constBegin(); sit != m_Credits.constEnd(); sit++)
 		{
 			// Calculate alpha for fade in-out appearance.
