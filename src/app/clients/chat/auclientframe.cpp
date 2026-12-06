@@ -1627,6 +1627,7 @@ void AuClientFrame::StarMapAddSector(const DaSector* sector, quint32 empireId)
 	sector->StarMapInfo(empireId, gvsector);
 
 	// Fill the sector record with information about its solar systems.
+	const AuId personSystemId = m_View->SceneSolarSystem();
 	DaAtomList subs;
 	sector->ListNormalSubatoms(subs);
 	for(DaAtomList::const_iterator si = subs.cbegin(); si != subs.cend(); si++)
@@ -1702,9 +1703,8 @@ void AuClientFrame::StarMapAddSector(const DaSector* sector, quint32 empireId)
 			}
 			g_Au.UnlockData();
 
-			if(!eradar && !ecity && !enearby)
+			if(!eradar && !ecity && !enearby && !system->Is(personSystemId))
 			{
-				// No radars, cities, or non-new ships in the system; no spaceports nearby; scene atom is not in the system.
 				// We cannot know about cities that are there, just because the system was explored once.
 				gvsystem.m_Cities.clear();
 			}
