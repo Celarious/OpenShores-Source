@@ -25,10 +25,7 @@ AuAbout::AuAbout(QWidget* parent) : AuDialog(parent)
 	QString sicon(auApp->Icon128());
 
 	QString copy;
-	if(QString(AuUtil::CopyrightYear()) == QString("2022"))
-		copy = QString("2022");
-	else
-		copy = QString("2022-%1").arg(AuUtil::CopyrightYear());
+	copy = QString("%1").arg(AuUtil::CopyrightYear());
 
 	// Use a browser widget for the rest so we can follow links and scroll. It's a lot of text.
 	QString copyrights = tr("<html>"

@@ -9,7 +9,7 @@
 //   Version-LoginVersion-SceneVersion, Date
 
 // This is the year that appears in copyright messages. e.g. Copyright 2022-? Hazeron Freehold LLC
-const char* g_CopyrightYear = "2022";
+const char* g_CopyrightYear = "2026";
 
 // Version is informational only. Changing the application version has no functional effect on the program.
 // NOTE: Nothing depends on this version number. It appears on the login screen. That is all.
