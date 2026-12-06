@@ -15,6 +15,7 @@
 #include "daatom.h"
 #include <QIcon>
 #include <QOpenGLWidget>
+#include <QTimer>
 #include <QWidget>
 #include <memory>
 
@@ -27,7 +28,6 @@ class AuGLModelMaker;
 class AuStarMapGalaxyPreparation;
 class AuStarMapIconPreparation;
 class QKeyEvent;
-class QTimer;
 
 class AUCLIENT_DLL AuStarMapWidgetPlace
 {
@@ -437,6 +437,11 @@ private:
 	int m_GalaxyUploadOffset;
 	bool m_Preparing;
 	bool m_PreparationComplete;
+	QTimer m_SceneTimer;
+	bool m_LocationMarkerVisible = false;
+	bool m_LocationMarkerBright = false;
+	bool m_WaitingForGalaxy = false;
+	bool RefreshSceneLocation();
 	bool PrepareGalaxyGeometry();
 	void ReleaseGLResources();
 
@@ -454,6 +459,8 @@ public:
 	virtual void paintGL();
 
 protected:
+	void showEvent(QShowEvent* event) override;
+	void hideEvent(QHideEvent* event) override;
 	virtual void mouseDoubleClickEvent(QMouseEvent* e);
 	virtual void mouseMoveEvent(QMouseEvent* e);
 	virtual void mousePressEvent(QMouseEvent* e);

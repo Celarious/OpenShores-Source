@@ -26,7 +26,6 @@
 #include <QResizeEvent>
 #include <QRunnable>
 #include <QThreadPool>
-#include <QTimer>
 #include <QWheelEvent>
 #include <atomic>
 #include <map>
@@ -2554,6 +2553,15 @@ AuStarMapGL::AuStarMapGL(QWidget* parent) : QOpenGLWidget(parent),
 	setCursor(m_Cursor);
 	setMouseTracking(true);
 
+	connect(&m_SceneTimer, &QTimer::timeout, this, [this]() {
+		if(m_Preparing)
+			return;
+		if(RefreshSceneLocation() ||
+				(m_LocationMarkerVisible && m_LocationMarkerBright != AuTime::CurrentSecIsOdd()) ||
+				(m_WaitingForGalaxy && m_GalaxyPreparation->ready.load(std::memory_order_acquire)))
+			update();
+	});
+
 	// Begin immutable CPU work while the remaining dock pages are constructed.
 	if(auApp->Frame() && auApp->Frame()->View())
 	{
@@ -2573,6 +2581,50 @@ AuStarMapGL::~AuStarMapGL()
 		disconnect(context(), 0, this, 0);
 	delete m_ModelCache;
 	delete m_MM;
+}
+
+void AuStarMapGL::showEvent(QShowEvent* event)
+{
+	QOpenGLWidget::showEvent(event);
+	m_SceneTimer.start(100);
+}
+
+void AuStarMapGL::hideEvent(QHideEvent* event)
+{
+	m_SceneTimer.stop();
+	QOpenGLWidget::hideEvent(event);
+}
+
+bool AuStarMapGL::RefreshSceneLocation()
+{
+	const bool wasInGalaxy = m_InGalaxy;
+	AuView* view = auApp->Frame() ? auApp->Frame()->View() : 0;
+	if(!view)
+	{
+		m_InGalaxy = false;
+		return wasInGalaxy;
+	}
+	const AuPoint oldLocation = m_SceneAtomLoc;
+	const AuPoint oldSector = m_SceneAtomSectorLoc;
+	DaPerson* person;
+	view->LockSceneAtom(&person);
+	const DaGalaxy* galaxy = person ? person->FindParentGalaxy() : 0;
+	m_InGalaxy = galaxy && (galaxy->Galaxy() == Galaxy() || Galaxy() == GALAXY_Count);
+	if(m_InGalaxy)
+	{
+		if(Galaxy() != galaxy->Galaxy())
+		{
+			m_Galaxy = galaxy->Galaxy();
+			m_SpotLocs.clear();
+		}
+		person->GetLocationRelativeToParent(m_SceneAtomLoc, galaxy);
+	}
+	const DaSector* sector = person ? person->FindParentSector() : 0;
+	if(sector)
+		m_SceneAtomSectorLoc = sector->Location();
+	view->UnlockSceneAtom();
+	return wasInGalaxy != m_InGalaxy || (m_InGalaxy && oldLocation != m_SceneAtomLoc) ||
+			(m_FilterRange && oldSector != m_SceneAtomSectorLoc);
 }
 
 void AuStarMapGL::ReleaseGLResources()
@@ -2596,6 +2648,7 @@ void AuStarMapGL::ReleaseGLResources()
 	m_IconPreparationIndex = 0;
 	m_GalaxyUploadStep = m_GalaxyUploadOffset = 0;
 	m_PreparationComplete = false;
+	m_WaitingForGalaxy = false;
 	doneCurrent();
 }
 
@@ -2788,6 +2841,9 @@ void AuStarMapGL::paintGL()
 	m_RenderInfo->re->glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 	if(m_Preparing)
 		return;
+	m_LocationMarkerVisible = false;
+	m_WaitingForGalaxy = false;
+	RefreshSceneLocation();
 	if(Galaxy() >= GALAXY_Count)
 		return;
 
@@ -2816,7 +2872,13 @@ void AuStarMapGL::paintGL()
 				m_GalaxySpriteTex = m_RenderInfo->re->CreateTextureFromBitmap(STATIC_TEXTURE_ID, "SunGlow", ":data/txSunGlow.bmp",
 						GL_LINEAR, GL_LINEAR, false, 2);
 
-			PrepareGalaxyGeometry();
+			if(!PrepareGalaxyGeometry())
+			{
+				// Wait for the CPU task without painting. Once ready, advance one upload per frame.
+				m_WaitingForGalaxy = !m_GalaxyPreparation->ready.load(std::memory_order_acquire);
+				if(!m_WaitingForGalaxy)
+					update();
+			}
 		}
 
 		// Render
@@ -2868,31 +2930,6 @@ void AuStarMapGL::paintGL()
 
 	// Render the good stuff.
 	{
-		// Acquire current galaxy location of scene atom.
-		AuView* pView = auApp->Frame()->View();
-		DaPerson* person;
-		pView->LockSceneAtom(&person);
-		if(person)
-		{
-			m_InGalaxy = false;
-			const DaGalaxy* galaxy = person->FindParentGalaxy();
-			if(galaxy && (galaxy->Galaxy() == Galaxy() || Galaxy() == GALAXY_Count))
-			{
-				if(Galaxy() != galaxy->Galaxy())
-				{
-					m_Galaxy = galaxy->Galaxy();
-					m_SpotLocs.clear();
-				}
-
-				person->GetLocationRelativeToParent(m_SceneAtomLoc, galaxy);
-				m_InGalaxy = true;
-			}
-			const DaSector* sector = person->FindParentSector();
-			if(sector)
-				m_SceneAtomSectorLoc = sector->Location();	// in pc
-		}
-		pView->UnlockSceneAtom();
-
 		// When filtering by range, make a list of sectors that are going to be displayed.
 		m_SectorIds.clear();
 		if(m_FilterRange)
@@ -3879,7 +3916,8 @@ void AuStarMapGL::paintGL()
 				}
 
 				GLuint tex;
-				if(AuTime::CurrentSecIsOdd())
+				m_LocationMarkerBright = AuTime::CurrentSecIsOdd();
+				if(m_LocationMarkerBright)
 					tex = m_MyLoc1Tex;
 				else
 					tex = m_MyLoc2Tex;
@@ -3889,6 +3927,8 @@ void AuStarMapGL::paintGL()
 				QRect rcWindow = m_RenderInfo->glw->rect();
 				double windowAspect = AuGLEffects::WindowAspectRatio(rcWindow);
 				AuPoint pxloc = p.Project(eyeLoc);
+				m_LocationMarkerVisible = fabs(pxloc.x) <= 1 + size * windowAspect / 2 &&
+						fabs(pxloc.y) <= 1 + size / 2;
 				pxloc.x /= windowAspect;
 				m_RenderInfo->re->glEnable(GL_BLEND);
 				m_RenderInfo->re->glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -3908,8 +3948,6 @@ void AuStarMapGL::paintGL()
 		}
 		*/
 	}
-
-	update();
 }
 
 void AuStarMapGL::wheelEvent(QWheelEvent *e)
@@ -4013,6 +4051,7 @@ void AuStarMapGL::mousePressEvent(QMouseEvent* e)
 void AuStarMapGL::mouseMoveEvent(QMouseEvent* e)
 {
 	QOpenGLWidget::mouseMoveEvent(e);
+	const AuId previousPreview = m_Preview;
 	if(m_LeftButtonMode == 0)
 	{
 		// Show nearby object.
@@ -4087,6 +4126,8 @@ void AuStarMapGL::mouseMoveEvent(QMouseEvent* e)
 			}
 		}
 	}
+	if(previousPreview != m_Preview)
+		update();
 }
 
 void AuStarMapGL::mouseDoubleClickEvent(QMouseEvent* e)
@@ -4874,6 +4915,7 @@ void AuStarMapGL::RestoreSettings()
 	m_ShowSignals = g_Au.Settings().readBoolEntry("Widget/StarMap/ShowSignals", true);
 	m_ShowStations = g_Au.Settings().readBoolEntry("Widget/StarMap/ShowStations", true);
 	m_ShowWormholes = g_Au.Settings().readBoolEntry("Widget/StarMap/ShowWormholes", true);
+	update();
 }
 
 // 'loc' is location relative to the galaxy, in parsecs.
@@ -4900,20 +4942,27 @@ void AuStarMapGL::AddPlace(const AuId& id, DaAtom::ATOM_TYPE type, const QIcon& 
 		(*pi).second = place;	// replace existing place
 	else
 		m_Places.insert(pair<AuId, AuStarMapWidgetPlace>(id, place));
+	update();
 }
 
 void AuStarMapGL::SetPlaceColor(const AuId& id, const QColor& color)
 {
 	unordered_map<AuId, AuStarMapWidgetPlace, AuIdHash>::iterator pi = m_Places.find(id);
-	if(pi != m_Places.end())
+	if(pi != m_Places.end() && (*pi).second.m_Color != color)
+	{
 		(*pi).second.m_Color = color;
+		update();
+	}
 }
 
 void AuStarMapGL::SetPlaceIcon(const AuId& id, const QIcon& icon)
 {
 	unordered_map<AuId, AuStarMapWidgetPlace, AuIdHash>::iterator pi = m_Places.find(id);
 	if(pi != m_Places.end())
+	{
 		(*pi).second.m_Icon = icon;
+		update();
+	}
 }
 
 void AuStarMapGL::AddPlaceWormhole(const AuId& id, const AuPoint& wormVec, bool isExplored)
@@ -4930,12 +4979,16 @@ void AuStarMapGL::AddPlaceWormhole(const AuId& id, const AuPoint& wormVec, bool 
 			{
 				(*pi).second.m_WormDestEx.append(wormDest);			// Add the destination to the explored wormholes list.
 				(*pi).second.m_WormDestUnex.removeAll(wormDest);	// Remove the destination from the unexplored wormholes list.
+				update();
 			}
 		}
 		else if(!(*pi).second.m_WormDestEx.contains(wormDest))
 		{
 			if(!(*pi).second.m_WormDestUnex.contains(wormDest))
+			{
 				(*pi).second.m_WormDestUnex.append(wormDest);		// Add to the unexplored wormholes list if not in explored list.
+				update();
+			}
 		}
 	}
 }
@@ -4944,6 +4997,7 @@ void AuStarMapGL::ClearUniverse()
 {
 	m_Places.clear();
 	m_CountSelected = 0;
+	update();
 }
 
 void AuStarMapGL::ClearGalaxy(GALAXY galaxy)
@@ -4956,6 +5010,7 @@ void AuStarMapGL::ClearGalaxy(GALAXY galaxy)
 		else
 			pi++;
 	}
+	update();
 }
 
 void AuStarMapGL::ClearSectors(const AuIdList& sectorIds)
@@ -4968,6 +5023,7 @@ void AuStarMapGL::ClearSectors(const AuIdList& sectorIds)
 		else
 			pi++;
 	}
+	update();
 }
 
 void AuStarMapGL::ClearSelection()
@@ -5116,7 +5172,11 @@ void AuStarMapGL::keyPressEvent(QKeyEvent *e)
 			m_LookRot = t.GetRotation();
 		}
 		break;
+	default:
+		QWidget::keyPressEvent(e);
+		return;
 	}
+	update();
 	QWidget::keyPressEvent(e);
 }
 
