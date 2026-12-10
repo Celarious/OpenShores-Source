@@ -9,7 +9,254 @@
 #include "audice.h"
 #include "aunoise.h"
 #include "daworldringsection.h"
+#include <QColor>
 #include <QPointF>
+
+namespace
+{
+struct WxRand
+{
+	quint32								s;
+
+	WxRand(quint32 seed)
+	{
+		s = seed*0x2c1b3c6du ^ 0x297a2d39u;
+		if(!s)
+			s = 0x9e3779b9u;
+		for(int i=0; i<4; i++)
+			Next();
+	}
+
+	float Next()
+	{
+		s ^= s << 13;
+		s ^= s >> 17;
+		s ^= s << 5;
+		return (s & 0xffffff)/16777216.f;
+	}
+};
+
+float WxSmooth(float e0, float e1, float x)
+{
+	float t = (x - e0)/(e1 - e0);
+	t = t < 0.f ? 0.f : t > 1.f ? 1.f : t;
+	return t*t*(3.f - 2.f*t);
+}
+}
+
+AuWxProfile::AuWxProfile()
+{
+	cloudScale = 1.f;
+	windScale = 1.f;
+	for(int c=0; c<3; c++)
+	{
+		cloudColor[c] = 1.f;
+		dustColor[c] = 0.f;
+	}
+	fog = 0.f;
+	storm = 0.f;
+	hail = 0.f;
+	blizzard = 0.f;
+	dust = 0.f;
+	ash = 0.f;
+	iceHaze = 0.f;
+	special = WXS_None;
+}
+
+AuWxProfile AuWxProfile::Of(const DaWorld& planet)
+{
+	if(planet.MSLAtmosphereDensity() <= 0.f)
+		return AuWxProfile();
+	return Of(planet, planet.GenSeed(), planet.Hydrographics()/100.f);
+}
+
+AuWxProfile AuWxProfile::Of(const DaWorld& planet, quint32 seed, float wetness)
+{
+	AuWxProfile p;
+	float density = planet.MSLAtmosphereDensity();
+	if(density <= 0.f)
+		return p;
+	WxRand r(seed ^ 0x5eedf00du);
+	const ORBITZONE zone = planet.OrbitZone();
+	bool inferno = zone == OZONE_Inferno;
+	bool frigid = zone == OZONE_Frigid;
+	bool cold = frigid || zone == OZONE_Outer;
+	const ATMTYPE atm = planet.AtmosphereType();
+	bool exotic = atm == ATMTYPE_Exotic || atm == ATMTYPE_Corrosive || atm == ATMTYPE_Insidious;
+	float wet = inferno ? 0.f : wetness;
+
+	float style = r.Next();
+	p.cloudScale = style < .15f ? .35f : style < .35f ? .7f : style < .75f ? 1.f : style < .92f ? 1.5f : 2.2f;
+	p.windScale = .6f + r.Next();
+
+	QColor atmColor = planet.AtmosphereColor();
+	const float atmRgb[3] = { (float)atmColor.redF(), (float)atmColor.greenF(), (float)atmColor.blueF() };
+	float atmLuma = MAX(atmRgb[0]*.299f + atmRgb[1]*.587f + atmRgb[2]*.114f, .05f);
+	float tint = (exotic ? .35f : .08f) + r.Next()*.3f;
+	for(int c=0; c<3; c++)
+	{
+		float tinted = MIN(1.f, atmRgb[c]/atmLuma*.9f);
+		p.cloudColor[c] = inferno ? (c == 0 ? .58f : c == 1 ? .52f : .47f) : 1.f + (tinted - 1.f)*tint;
+	}
+
+	p.fog = (wet > .55f ? .45f : .2f) + r.Next()*.5f*wet;
+	float storm = wet*density*(.5f + r.Next())*1.5f;
+	p.storm = MIN(1.f, storm);
+	p.hail = !cold && !inferno && wet > .2f && wet < .85f && r.Next() < .5f ? .5f + r.Next()*.5f : 0.f;
+	p.blizzard = cold ? .4f + r.Next()*.6f : 0.f;
+	p.iceHaze = frigid ? .6f : zone == OZONE_Outer ? .3f : 0.f;
+	p.dust = 0.f;
+	if(wet < .35f)
+	{
+		float dust = .4f + (.35f - wet)*1.5f + r.Next()*.3f;
+		p.dust = MIN(1.f, dust);
+	}
+	const float sand[3] = { .66f, .54f, .38f };
+	const float scorched[3] = { .42f, .32f, .25f };
+	for(int c=0; c<3; c++)
+		p.dustColor[c] = (inferno ? scorched[c] : sand[c])*.75f + atmRgb[c]*.25f;
+	p.ash = inferno ? .5f + r.Next()*.5f : r.Next() < .06f ? .5f : 0.f;
+	if(planet.CanHaveFlora() && r.Next() < (exotic ? .35f : .15f))
+		r.Next();
+	if(r.Next() < .35f)
+	{
+		r.Next();
+		r.Next();
+		if(exotic)
+			r.Next();
+	}
+
+	if(r.Next() < .1f)
+	{
+		int candidates[5];
+		int n = 0;
+		if(wet > .4f)
+		{
+			candidates[n++] = WXS_Storm;
+			candidates[n++] = WXS_Fog;
+		}
+		if(p.dust > 0.f)
+			candidates[n++] = WXS_Dust;
+		if(p.ash > 0.f)
+			candidates[n++] = WXS_Ash;
+		if(cold)
+			candidates[n++] = WXS_Blizzard;
+		if(n)
+		{
+			p.special = candidates[(int)(r.Next()*n) % n];
+			switch(p.special)
+			{
+			case WXS_Storm:
+				p.cloudScale = MAX(2.2f, p.cloudScale);
+				p.storm = 1.f;
+				p.windScale *= 1.6f;
+				break;
+			case WXS_Fog:
+				p.cloudScale = MAX(1.5f, p.cloudScale);
+				p.fog = 1.5f;
+				break;
+			case WXS_Dust:
+				p.dust = 1.5f;
+				p.windScale *= 1.8f;
+				break;
+			case WXS_Ash:
+				p.ash = 1.5f;
+				break;
+			case WXS_Blizzard:
+				p.cloudScale = MAX(1.8f, p.cloudScale);
+				p.blizzard = 1.5f;
+				p.windScale *= 1.6f;
+				break;
+			default:
+				break;
+			}
+		}
+	}
+	return p;
+}
+
+bool AuWxProfile::Lightning(qint64 slot, quint32 worldId, float intensity, quint32& hash)
+{
+	quint32 h = (quint32)slot*2654435761u ^ worldId*40503u;
+	h ^= h >> 15;
+	h *= 0x2c1b3c6du;
+	h ^= h >> 12;
+	hash = h;
+	return (h & 0xffff)/65536.f < .25f*intensity;
+}
+
+int AuWxProfile::Condition(float rh, float oat, float windMph, float& intensity) const
+{
+	intensity = 0.f;
+	if(rh != rh)
+		return WXC_Clear;
+	if(ash > 0.f)
+	{
+		float a = ash*(special == WXS_Ash ? 1.f : WxSmooth(.5f, 1.1f, rh));
+		if(a > .15f)
+		{
+			intensity = MIN(1.f, a);
+			return WXC_Ash;
+		}
+	}
+	if(rh >= 1.f)
+	{
+		float heavy = MIN(1.f, rh - 1.f);
+		if(oat <= 0.f)
+		{
+			if(blizzard > 0.f && windMph > 15.f)
+			{
+				intensity = MIN(1.f, blizzard*(.4f + heavy + windMph/60.f));
+				return WXC_Blizzard;
+			}
+			intensity = heavy;
+			return WXC_Snow;
+		}
+		if(oat >= 100.f)
+			return WXC_Clear;
+		if(hail > 0.f && rh > 1.45f)
+		{
+			intensity = MIN(1.f, .3f + hail*WxSmooth(1.45f, 1.8f, rh));
+			return WXC_Hail;
+		}
+		if(storm > 0.f && rh > 1.3f)
+		{
+			intensity = MIN(1.f, .2f + storm*WxSmooth(1.3f, 1.7f, rh));
+			return WXC_Storm;
+		}
+		intensity = heavy;
+		return WXC_Rain;
+	}
+	if(dust > 0.f && rh < .8f)
+	{
+		float d = dust*WxSmooth(3.f, 16.f, windMph)*WxSmooth(.8f, .4f, rh) + (special == WXS_Dust ? .5f : 0.f);
+		if(d > .12f)
+		{
+			intensity = MIN(1.f, d);
+			return WXC_Dust;
+		}
+	}
+	if(fog > 0.f && rh > .88f)
+	{
+		float f = MIN(1.f, fog*WxSmooth(.88f, 1.f, rh));
+		if(f > .05f)
+		{
+			intensity = f;
+			return WXC_Fog;
+		}
+	}
+	if(special == WXS_Fog)
+	{
+		intensity = .5f;
+		return WXC_Fog;
+	}
+	if(iceHaze > 0.f && oat < -15.f && rh > .7f)
+	{
+		intensity = iceHaze*WxSmooth(.7f, .95f, rh);
+		return WXC_IceHaze;
+	}
+	return WXC_Clear;
+}
 
 AuWeather::AuWeather()
 {

@@ -17,6 +17,8 @@
 #include "ausensorblip.h"
 #include "auterraininfo.h"
 #include "auvillage.h"
+#include "auvolclouds.h"
+#include "auwxstorms.h"
 #include "daanimal.h"
 #include "daarena.h"
 #include "daasteroid.h"
@@ -32,6 +34,7 @@
 #include "dasc.h"
 #include "dasector.h"
 #include "dasolarsystem.h"
+#include "dastar.h"
 #include "dateleporter.h"
 #include "davehicle.h"
 #include "daworldring.h"
@@ -43,6 +46,8 @@
 #include "hashpack.h"
 #include <QSqlError>
 #include <QSqlQuery>
+
+static bool s_VolRingOverhead = false;
 
 #define GRASS_DETAIL_RANGE				(50*FeetPerMeter())		// Range at which grass switches to low poly model.
 #define SHRUB_DETAIL_RANGE				(75*FeetPerMeter())		// Range at which shrub switches to low poly model.
@@ -103,6 +108,10 @@ DaWorldRingSection::DaWorldRingSection()
 	m_WindDir = 1000;	// Starting value is undetermined.
 	m_WindForce = -1;	// Starting value is undetermined.
 	m_glTexWx = 0;
+	m_WxUDays = 0;
+	m_WxSPDay = 0;
+	m_WxVPDay = 0;
+	m_VolRole = 0;
 	m_ViewerNear = false;
 	m_WxMaxSP = 0;
 	m_WxMaxVP = 0;
@@ -279,6 +288,10 @@ DaWorldRingSection::DaWorldRingSection(const DaWorldRingSection &rhs) : DaWorldL
 	m_WindForce = rhs.m_WindForce;
 	m_Wx = rhs.m_Wx;
 	m_glTexWx = 0;
+	m_WxUDays = 0;
+	m_WxSPDay = 0;
+	m_WxVPDay = 0;
+	m_VolRole = 0;
 	m_ViewerNear = false;
 	m_WxMaxSP = rhs.m_WxMaxSP;
 	m_WxMaxVP = rhs.m_WxMaxVP;
@@ -1208,6 +1221,9 @@ void DaWorldRingSection::RenderLast(const AuMatrix4x4& projection, AuAtomRenderI
 	// Render this planet's atmosphere.
 	DaSolarSystem* pss = FindParentSolarSystem();
 	GLfloat starLight = pss->StarLight();
+	m_VolRole = 0;
+	if(ari.re->VolCloudView() && !sceneAtom->IsEyeUnderWater())
+		m_VolRole = sceneAtom->FindParentPlanetInEnv() == this ? 1 : m_ViewerNear ? 2 : 0;
 	if(sceneAtom->IsInAtmosphere())
 	{
 		// The scene atom is inside my atmosphere and their eye is above water or we wouldn't be rendering the atmosphere last.
@@ -1249,8 +1265,10 @@ void DaWorldRingSection::RenderLast(const AuMatrix4x4& projection, AuAtomRenderI
 			ari.re->GLSL().ClearFogLayer();
 
 		//qDebug() << "DaWorldRingSection::RenderLast" << Id() << Name();
-		RenderAtmosphere(projection, model, *ari.re, ari.mm, 0, viewerAlt, !ari.IsViewTopDown(), atmillum, atmalpha,
+		s_VolRingOverhead = ari.IsViewTopDown() && AuVolClouds::LightEyeOn();
+		RenderAtmosphere(projection, model, *ari.re, ari.mm, 0, viewerAlt, !ari.IsViewTopDown() || s_VolRingOverhead, atmillum, atmalpha,
 				weatherFogLocal, fogR, fogG, fogB);
+		s_VolRingOverhead = false;
 
 		// Render smoke at volcanos, vents and bomb craters.
 		//if(HasAtmosphere())
@@ -1315,6 +1333,7 @@ void DaWorldRingSection::RenderLast(const AuMatrix4x4& projection, AuAtomRenderI
 		// The scene atom is near this planet but not inside my atmosphere.
 		RenderAtmosphere(projection, model, *ari.re, ari.mm, 1, 0, true, starLight, starLight);
 	}
+	m_VolRole = 0;
 
 	DaWorldLL::RenderLast(projection, ari, rmod, sceneAtom, shadSc, shadScFog, shadScGlobe, shadScGlobeFog, shadScRingworld,
 			shadScRingworldFog);
@@ -2068,6 +2087,146 @@ void DaWorldRingSection::RenderSeaGlobe(const AuMatrix4x4& projection, const AuM
 	}
 }
 
+struct AuVolRingWx
+{
+	quint32								parent;
+	AuWeather							wx;
+	AuWxStorms							storms;
+	GLuint								texWx;
+	GLuint								texWind;
+	float								logRh;
+	float								windLo;
+	float								windHi;
+
+	AuVolRingWx(quint32 parentId) : parent(parentId), storms(parentId)
+	{
+		texWx = 0;
+		texWind = 0;
+		logRh = 1.2f;
+		windLo = 0;
+		windHi = 1;
+	}
+};
+
+static AuVolRingWx* s_VolRing = 0;
+
+static float VolRingHand(float eyeAlt)
+{
+	float t = (eyeAlt - 13000.f)/26000.f;
+	return t < 0.f ? 0.f : t > 1.f ? 1.f : t;
+}
+
+void DaWorldRingSection::VolRingRelease(AuGLEffects& re)
+{
+	if(!s_VolRing)
+		return;
+	if(s_VolRing->texWx)
+		re.glDeleteTextures(1, &s_VolRing->texWx);
+	if(s_VolRing->texWind)
+		re.glDeleteTextures(1, &s_VolRing->texWind);
+	delete s_VolRing;
+	s_VolRing = 0;
+}
+
+AuVolRingWx* DaWorldRingSection::VolRingShared() const
+{
+	quint32 parent = ParentId().GetID();
+	if(s_VolRing && s_VolRing->parent == parent)
+		return s_VolRing;
+	if(s_VolRing)
+		return 0;
+	const DaStar* star = FindParentStarInEnv();
+	if(!star)
+		return 0;
+	s_VolRing = new AuVolRingWx(parent);
+	AuDice dice;
+	dice.Seed(parent*2654435761u ^ 0x72696e67u);
+	s_VolRing->wx.InitRingSection(*this, dice, (float)OrbitRadius(), star->LightAttenuation(0));
+	return s_VolRing;
+}
+
+bool DaWorldRingSection::VolCloudsActive(AuGLEffects& re)
+{
+	if(!re.VolCloudView() || !HasAtmosphere() || !m_glTexWx)
+		return false;
+	if(!re.VolClouds()->Ready())
+		return false;
+	if(s_VolRing && s_VolRing->parent != ParentId().GetID())
+		VolRingRelease(re);
+	AuVolRingWx* shared = VolRingShared();
+	if(!shared)
+		return false;
+	if(!shared->texWx && !AuVolCloudBuildWxTextures(re, *this, shared->wx, shared->parent, shared->texWx, shared->texWind,
+			shared->logRh, shared->windLo, shared->windHi))
+		return false;
+	return true;
+}
+
+void DaWorldRingSection::VolCloudStormWork(AuVolRingWx& shared)
+{
+	const AuWxProfile profile = AuWxProfile::Of(*this, ParentId().GetID()*2654435761u ^ 0x72696e67u, .5f);
+	AuVolCloudStepStorms(shared.storms, *this, shared.wx, profile, m_WxUDays, m_WxSPDay, m_WxVPDay, false);
+}
+
+void DaWorldRingSection::VolCloudFill(AuVolCloudWorld& w, AuVolRingWx& shared, AuGLEffects& re, const AuMatrix4x4& model,
+		bool scatter) const
+{
+	const AuWxProfile wx = AuWxProfile::Of(*this, ParentId().GetID()*2654435761u ^ 0x72696e67u, .5f);
+	w.texLogWx = shared.texWx;
+	w.texWind = shared.texWind;
+	w.offSP = m_WxSPOffset;
+	w.offVP = m_WxVPOffset;
+	w.cells[0] = (float)shared.wx.Width();
+	w.cells[1] = (float)shared.wx.Height();
+	float low = m_Wx.LayerAltitude(*this, AuWeather::LowClouds);
+	double X = TerrainXSize();
+	w.ring = true;
+	w.surfRadius = (float)(X/(PI*2));
+	w.layerRadius = w.surfRadius;
+	w.liftFeet = (m_Wx.LayerAltitude(*this, AuWeather::MiddleClouds) - low)*.5f;
+	w.ringR = (float)OrbitRadius();
+	w.ringAngle = (float)SectionAngle();
+	w.ringBandY = (float)TerrainYSize();
+	w.ringNoiseLen = (float)(15000.*floor(X/15000. + .5));
+	w.ringLayerAlt = low;
+	w.ringLift = w.liftFeet;
+	w.profA[0] = wx.storm;
+	w.profA[1] = wx.hail;
+	w.profA[2] = wx.blizzard;
+	w.profA[3] = wx.dust;
+	w.profB[0] = wx.ash;
+	w.profB[1] = wx.iceHaze;
+	w.profB[2] = wx.fog;
+	w.profB[3] = (float)wx.special;
+	for(int c=0; c<3; c++)
+	{
+		w.dustColor[c] = wx.dustColor[c];
+		w.cloudColor[c] = wx.cloudColor[c];
+	}
+	w.cloudScale = MAX(MIN(1.f, (wx.cloudScale - .35f)/1.85f), 0.f);
+	w.logRh = shared.logRh;
+	w.windLo = shared.windLo;
+	w.windHi = shared.windHi;
+	const AuGLSun& sun = re.Sun(0);
+	w.sunPos = model.UnProject(sun.m_LocX, sun.m_LocY, sun.m_LocZ);
+	AuPoint xv = model.UnProjectVector(sun.m_XVec), yv = model.UnProjectVector(sun.m_YVec);
+	w.ringPanelAngle = ShadowPanelSunAngle(sun.m_ShadowAngle);
+	w.ringPanelCount = sun.m_ShadowCount;
+	w.ringPanelX[0] = (float)xv.x;
+	w.ringPanelX[1] = (float)xv.y;
+	w.ringPanelX[2] = (float)xv.z;
+	w.ringPanelY[0] = (float)yv.x;
+	w.ringPanelY[1] = (float)yv.y;
+	w.ringPanelY[2] = (float)yv.z;
+	AuPoint eye = model.UnProject(re.EyeLocation());
+	AuPoint lightEye = AuVolClouds::LightEyeOn() ? AuPoint(model.UnProject(AuVolClouds::LightEye())) : eye;
+	re.VolClouds()->FillAir(w, AtmosphereColor(), MSLAtmosphereDensity(), wx.fog, CGAltitude(lightEye),
+			(float)AtmosphereHeightMSL(), scatter);
+	w.eyeAlt = (float)CGAltitude(eye);
+	re.VolClouds()->FillLights(w, model, Id().GetID(), 0., FindParentSolarSystem()->StarLight());
+	AuVolCloudFillStorms(w, shared.storms, shared.parent);
+}
+
 void DaWorldRingSection::CreateWeatherRenderData(AuGLEffects& re, AuGLModelMaker& mm)
 {
 	if(HasAtmosphere() && m_glTexWx == 0)
@@ -2078,12 +2237,14 @@ void DaWorldRingSection::CreateWeatherRenderData(AuGLEffects& re, AuGLModelMaker
 		AuDice dice;
 		dice.Seed(GenSeed());
 
-		unsigned int wxwid = m_Wx.Width();
-		unsigned int wxht = m_Wx.Height();
+		const AuVolRingWx* volShared = g_Au.CloudMode() == 1 ? VolRingShared() : 0;
+		const AuWeather& wxSource = volShared ? volShared->wx : m_Wx;
+		unsigned int wxwid = wxSource.Width();
+		unsigned int wxht = wxSource.Height();
 		unsigned int wxsize = wxwid * wxht;
 		wxsize *= 3;	// 3 floats at each wx cell
 		float* wxdata = new float[wxsize];
-		m_Wx.ShaderData(*this, wxdata,
+		wxSource.ShaderData(*this, wxdata,
 				m_WxMaxSP, m_WxMaxVP,
 				m_WxMinSP, m_WxMinVP,
 				AuWeather::LowClouds, dice);
@@ -2376,6 +2537,28 @@ void DaWorldRingSection::RenderAtmosphere(const AuMatrix4x4& projection, const A
 
 			GLfloat a = (float)m_byAtmDensity/100.f;			// Range is 0.0 for 0% density to 1.0 for 100% density.
 
+			bool vol = clouds && m_VolRole && VolCloudsActive(re);
+			AuVolCloudWorld volWorld;
+			bool volCaptured = false;
+			float volHand = 1.f;
+			if(vol)
+			{
+				AuVolRingWx& shared = *s_VolRing;
+				VolCloudFill(volWorld, shared, re, model, true);
+				volHand = VolRingHand(volWorld.eyeAlt);
+				if(m_VolRole == 1)
+				{
+					VolCloudStormWork(shared);
+					volCaptured = re.VolClouds()->Capture(projection, model);
+					if(!volCaptured)
+						volHand = 1.f;
+					else if(volHand < 1.f)
+						re.VolClouds()->DrawRingShadow(volWorld, .62f*(1.f - volHand));
+				}
+				else
+					re.glDepthMask(GL_FALSE);
+			}
+
 			// Atmosphere and clouds require blending.
 			re.glEnable(GL_BLEND);
 			re.glBlendFunc(GL_SRC_ALPHA, GL_ONE);
@@ -2423,7 +2606,7 @@ void DaWorldRingSection::RenderAtmosphere(const AuMatrix4x4& projection, const A
 			re.glFrontFace(GL_CW);
 
 			// Cloud layers.
-			if(clouds && g_Au.DrawClouds())
+			if(clouds && !s_VolRingOverhead && g_Au.DrawClouds() && volHand > 0.f)
 			{
 				if(!m_Clouds.VAO())
 					CreateCloudsVAO(re);
@@ -2557,6 +2740,12 @@ void DaWorldRingSection::RenderAtmosphere(const AuMatrix4x4& projection, const A
 				re.GLSL().CloudRingworldShader().Deselect();
 			}
 
+			if(vol && volCaptured && volHand < 1.f &&
+					(!s_VolRingOverhead || volWorld.eyeAlt < volWorld.ringLayerAlt - .1f*volWorld.ringLift))
+				re.VolClouds()->DrawRingVolume(volWorld, 1.f - volHand, g_Au.CloudVolumeScale());
+			if(vol && m_VolRole == 2)
+				re.glDepthMask(GL_TRUE);
+
 			if(fogVeilIntensity > 0.f)
 			{
 				re.glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -2600,7 +2789,27 @@ void DaWorldRingSection::RenderAtmosphere(const AuMatrix4x4& projection, const A
 			re.glDepthFunc(GL_LEQUAL);								// Blend even when z depth is equal.
 
 			// We must draw from lowest level to the highest level so blending looks right.
-			if(clouds && g_Au.DrawClouds())
+			bool vol = clouds && m_VolRole && VolCloudsActive(re);
+			AuVolCloudWorld volWorld;
+			bool volCaptured = false;
+			float volHand = 1.f;
+			if(vol)
+			{
+				AuVolRingWx& shared = *s_VolRing;
+				VolCloudFill(volWorld, shared, re, model, false);
+				volHand = VolRingHand(volWorld.eyeAlt);
+				if(m_VolRole == 1)
+				{
+					VolCloudStormWork(shared);
+					volCaptured = re.VolClouds()->Capture(projection, model);
+					if(!volCaptured)
+						volHand = 1.f;
+					else if(volHand < 1.f)
+						re.VolClouds()->DrawRingShadow(volWorld, .62f*(1.f - volHand));
+				}
+			}
+
+			if(clouds && g_Au.DrawClouds() && volHand > 0.f)
 			{
 				if(!m_Clouds.VAO())
 					CreateCloudsVAO(re);
@@ -2697,6 +2906,9 @@ void DaWorldRingSection::RenderAtmosphere(const AuMatrix4x4& projection, const A
 
 				re.GLSL().CloudRingworldShader().Deselect();
 			}
+
+			if(vol && volCaptured && volHand < 1.f)
+				re.VolClouds()->DrawRingVolume(volWorld, 1.f - volHand, g_Au.CloudVolumeScale());
 
 			// Change the atmosphere color opacity value.
 			QColor atmColor = AtmosphereColor();
@@ -4909,6 +5121,10 @@ void DaWorldRingSection::DeleteDeviceObjects(AuAtomRenderInfo& ari)
 
 	// Textures associated with my id were freed by the base class. I just need to forget about them.
 	m_glTexWx = 0;
+	m_WxUDays = 0;
+	m_WxSPDay = 0;
+	m_WxVPDay = 0;
+	m_VolRole = 0;
 }
 
 void DaWorldRingSection::DeleteFloraDeviceObjects(AuGLEffects& re, AuGLModelMaker& mm)
@@ -4991,7 +5207,9 @@ void DaWorldRingSection::AnimateDeviceObjects(AuAtomRenderInfo& ari, const DaPer
 
 	// Weather movement.
 	{
-		double rRealDays = (double)g_Au.CoordinatedTime().MSecsSinceEpoch() / (double)MillisecondsPerDay();
+		double rRealDays = (double)(g_Au.CloudMode() == 1
+				? AuWxStorms::SteadyMSecs(g_Au.CoordinatedTime().MSecsSinceEpoch())
+				: g_Au.CoordinatedTime().MSecsSinceEpoch()) / (double)MillisecondsPerDay();
 		double rUYears = rRealDays / RealDaysPerUYear();		// This is how many years have passed in the game universe.
 		double rUDays = rUYears * DaysPerYear();				// How many days have passed.
 		if(IsHengeActive())// || true)
@@ -5010,6 +5228,9 @@ void DaWorldRingSection::AnimateDeviceObjects(AuAtomRenderInfo& ari, const DaPer
 		// Ringworld rotation is about the sun. All bodies orbit the sun in the same direction.
 		m_WxSPOffset = (spper - (int)spper);
 		m_WxVPOffset = (vpper - (int)vpper);
+		m_WxUDays = rUDays;
+		m_WxSPDay = spday;
+		m_WxVPDay = vpday;
 	}
 
 	// Water movement
@@ -5029,6 +5250,15 @@ void DaWorldRingSection::AnimateDeviceObjects(AuAtomRenderInfo& ari, const DaPer
 // 'longLat' is longitude latitude angles, in radians
 void DaWorldRingSection::WeatherAt(const AuGlobeLLF& ll, float altitudeMSL, float& relHumidity, float& oat, float& bar) const
 {
+	if(s_VolRing && s_VolRing->parent == ParentId().GetID())
+	{
+		float lon = ll.Longitude(), lat = ll.Latitude(), arm = 1.f;
+		bool warped = s_VolRing->storms.Warp(lon, lat, arm);
+		s_VolRing->wx.ConditionsAt(*this, AuGlobeLLF(lon, lat), altitudeMSL, m_WxSPOffset, m_WxVPOffset, relHumidity, oat, bar);
+		if(warped && relHumidity > 1.f)
+			relHumidity = 1.f + (relHumidity - 1.f)*arm;
+		return;
+	}
 	m_Wx.ConditionsAt(*this, ll, altitudeMSL, m_WxSPOffset, m_WxVPOffset, relHumidity, oat, bar);
 }
 

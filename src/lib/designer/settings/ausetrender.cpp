@@ -296,6 +296,30 @@ AuSetRender::AuSetRender(bool glContextOk, QWidget *parent) : QWidget(parent)
 				"</html>"));
 	connect(cloudsSlider, SIGNAL(valueChanged(int)), SLOT(SetClouds(int)));
 
+	m_VolumetricClouds = new QCheckBox(tr("Volumetric Clouds"), this);
+	m_VolumetricClouds->setCheckState(g_Au.CloudMode() == 1 ? Qt::Checked : Qt::Unchecked);
+	m_VolumetricClouds->setToolTip(tr("<html><b>Volumetric Clouds</b><br>"
+				"When checked, draws volumetric 3D clouds, cloud shadows, and storm systems.<br>"
+				"When unchecked, uses the classic layered clouds.<br>"
+				"Gas giants and the designer keep the classic clouds."
+				"</html>"));
+	connect(m_VolumetricClouds, SIGNAL(stateChanged(int)), SLOT(SetVolumetricClouds(int)));
+
+	m_CloudVolumeScaleLabel = new QLabel(tr("Cloud Volume Scale"));
+	m_CloudVolumeScale = new QComboBox(this);
+	m_CloudVolumeScale->addItem(tr("100%"));
+	m_CloudVolumeScale->addItem(tr("50%"));
+	m_CloudVolumeScale->addItem(tr("25%"));
+	m_CloudVolumeScale->setCurrentIndex(g_Au.CloudVolumeScale() == 100 ? 0 : g_Au.CloudVolumeScale() == 50 ? 1 : 2);
+	m_CloudVolumeScale->setToolTip(tr("<html><b>Cloud Volume Scale</b><br>"
+				"Resolution of the volumetric clouds relative to the screen. Lower is faster and softer."
+				"</html>"));
+	m_CloudVolumeScale->setMaximumWidth(250);
+	connect(m_CloudVolumeScale, SIGNAL(currentIndexChanged(int)), SLOT(SetCloudVolumeScale(int)));
+	const bool volScaleEnabled = g_Au.CloudMode() == 1 && g_Au.DrawClouds() > 0;
+	m_CloudVolumeScaleLabel->setEnabled(volScaleEnabled);
+	m_CloudVolumeScale->setEnabled(volScaleEnabled);
+
 	// Framed picture size.
 	QLabel* framedPictureSizeLabel = new QLabel("Framed Picture Size");
 	//framedPictureSizeLabel->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
@@ -842,6 +866,11 @@ AuSetRender::AuSetRender(bool glContextOk, QWidget *parent) : QWidget(parent)
 		sliderlay->addWidget(cloudsSlider, row,1);
 		sliderlay->addWidget(m_Clouds, row,2);
 		row++;
+		sliderlay->addWidget(m_VolumetricClouds, row,0, 1,2);
+		row++;
+		sliderlay->addWidget(m_CloudVolumeScaleLabel, row,0);
+		sliderlay->addWidget(m_CloudVolumeScale, row,1);
+		row++;
 		sliderlay->addWidget(framedPictureSizeLabel, row,0);
 		sliderlay->addWidget(framedPictureSizeSlider, row,1);
 		sliderlay->addWidget(m_FramedPictureSize, row,2);
@@ -1353,6 +1382,8 @@ void AuSetRender::ResetDefault()
 
 	maxLightsSlider->setValue(8);
 	cloudsSlider->setValue(3);
+	m_VolumetricClouds->setChecked(true);
+	m_CloudVolumeScale->setCurrentIndex(1);
 	framedPictureSizeSlider->setValue(512);
 	groundTextureSizeSlider->setValue(128);
 	plantTextureSizeSlider->setValue(256);
@@ -1374,6 +1405,7 @@ void AuSetRender::LowMemoryDefault()
 {
 	maxLightsSlider->setValue(4);
 	cloudsSlider->setValue(0);
+	m_VolumetricClouds->setChecked(false);
 	framedPictureSizeSlider->setValue(64);
 	groundTextureSizeSlider->setValue(64);
 	plantTextureSizeSlider->setValue(64);
@@ -1393,6 +1425,8 @@ void AuSetRender::MaxGraphicsDefault()
 {
 	maxLightsSlider->setValue(MAX_POINT_LIGHTS);
 	cloudsSlider->setValue(3);
+	m_VolumetricClouds->setChecked(true);
+	m_CloudVolumeScale->setCurrentIndex(0);
 	framedPictureSizeSlider->setValue(2048);
 	groundTextureSizeSlider->setValue(256);
 	plantTextureSizeSlider->setValue(512);
@@ -1467,6 +1501,23 @@ void AuSetRender::SetClouds(int value)
 		m_Clouds->setText(tr("Two Layers"));
 	else
 		m_Clouds->setText(tr("Many Layers"));
+
+	const bool volScaleEnabled = g_Au.CloudMode() == 1 && g_Au.DrawClouds() > 0;
+	m_CloudVolumeScaleLabel->setEnabled(volScaleEnabled);
+	m_CloudVolumeScale->setEnabled(volScaleEnabled);
+}
+
+void AuSetRender::SetVolumetricClouds(int value)
+{
+	g_Au.SetCloudMode(value ? 1 : 0);
+	const bool volScaleEnabled = g_Au.CloudMode() == 1 && g_Au.DrawClouds() > 0;
+	m_CloudVolumeScaleLabel->setEnabled(volScaleEnabled);
+	m_CloudVolumeScale->setEnabled(volScaleEnabled);
+}
+
+void AuSetRender::SetCloudVolumeScale(int index)
+{
+	g_Au.SetCloudVolumeScale(index == 0 ? 100 : index == 1 ? 50 : 25);
 }
 
 void AuSetRender::SetMaxLights(int value)

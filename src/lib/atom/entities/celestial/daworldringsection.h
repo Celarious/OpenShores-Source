@@ -47,6 +47,8 @@ class DePlanetFlora;
 // along the +X axis.
 
 class DaWorldRing;
+struct AuVolCloudWorld;
+struct AuVolRingWx;
 
 class AUATOM_DLL DaWorldRingSection : public DaWorldLL
 {
@@ -126,6 +128,10 @@ private:
 	float								m_WxMinVP;
 	float								m_WxSPOffset;
 	float								m_WxVPOffset;
+	double								m_WxUDays;
+	double								m_WxSPDay;
+	double								m_WxVPDay;
+	int									m_VolRole;
 	mutable QImage*						m_Surface;				// Created on client for consoles and map. -1 = requested.
 
 	// Transient data used to manage display of flora.
@@ -1191,6 +1197,7 @@ public:
 
 public:
 	static double MinimumSectionLength();						// Calculates minimum length of a ringworld section.
+	static void VolRingRelease(AuGLEffects& re);
 
 	// Shadow square rotation for ringworlds.
 	inline double AngleOfRotation() const
@@ -1205,6 +1212,10 @@ protected:
 	double AngleToRingSection() const;
 
 	void CreateWeatherRenderData(AuGLEffects& re, AuGLModelMaker& mm);
+	AuVolRingWx* VolRingShared() const;
+	bool VolCloudsActive(AuGLEffects& re);
+	void VolCloudStormWork(AuVolRingWx& shared);
+	void VolCloudFill(AuVolCloudWorld& w, AuVolRingWx& shared, AuGLEffects& re, const AuMatrix4x4& model, bool scatter) const;
 
 	double CalcAngleOfRotation() const;
 

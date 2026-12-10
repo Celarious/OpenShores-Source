@@ -32,6 +32,9 @@ private:
 	QCheckBox*							ckdrawspecks;
 	QCheckBox*							ckdrawsky;
 	QSlider*							cloudsSlider;
+	QCheckBox*							m_VolumetricClouds;
+	QComboBox*							m_CloudVolumeScale;
+	QLabel*								m_CloudVolumeScaleLabel;
 	QSlider*							framedPictureSizeSlider;
 	QSlider*							groundTextureSizeSlider;
 	QSlider*							plantTextureSizeSlider;
@@ -99,6 +102,8 @@ protected slots:
 	void SetBuildingViewRange(int value);
 	void SetBumpMapSeas(int value);
 	void SetClouds(int value);
+	void SetVolumetricClouds(int value);
+	void SetCloudVolumeScale(int index);
 	void SetDetailedTerrainRange(int value);
 	void SetDivTexels(int value);
 	void SetDrawBody(int value);

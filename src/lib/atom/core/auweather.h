@@ -18,6 +18,54 @@ class DaWorldRingSection;
 class QPoint;
 class QPointF;
 
+struct AuWxProfile
+{
+	enum SPECIAL
+	{
+		WXS_None,
+		WXS_Storm,
+		WXS_Fog,
+		WXS_Dust,
+		WXS_Ash,
+		WXS_Blizzard,
+	};
+
+	enum CONDITION
+	{
+		WXC_Clear,
+		WXC_Rain,
+		WXC_Snow,
+		WXC_Storm,
+		WXC_Hail,
+		WXC_Blizzard,
+		WXC_Fog,
+		WXC_Dust,
+		WXC_Ash,
+		WXC_IceHaze,
+	};
+
+	float								cloudScale;
+	float								windScale;
+	float								cloudColor[3];
+	float								fog;
+	float								storm;
+	float								hail;
+	float								blizzard;
+	float								dust;
+	float								dustColor[3];
+	float								ash;
+	float								iceHaze;
+	int									special;
+
+	AuWxProfile();
+
+	static AuWxProfile Of(const DaWorld& planet);
+	static AuWxProfile Of(const DaWorld& planet, quint32 seed, float wetness);
+
+	int Condition(float relHumidity, float oat, float windMph, float& intensity) const;
+	static bool Lightning(qint64 slot, quint32 worldId, float intensity, quint32& hash);
+};
+
 class AuWeather
 {
 public:

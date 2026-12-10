@@ -5,6 +5,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
 #include "augleffects.h"
+#include "auvolclouds.h"
 //
 #include "autexturelib.h"
 #include "autime.h"
@@ -953,6 +954,21 @@ AuGLEffects::AuGLEffects()
 	m_HUDItemsTexture = 0;
 	m_CrosshairSpread = 1.f;
 	m_CrosshairSmoothing = true;
+	m_VolClouds = 0;
+	m_VolCloudView = false;
+}
+
+AuVolClouds* AuGLEffects::VolClouds()
+{
+	if(!m_VolClouds)
+		m_VolClouds = new AuVolClouds(*this);
+	return m_VolClouds;
+}
+
+void AuGLEffects::ReleaseVolClouds()
+{
+	delete m_VolClouds;
+	m_VolClouds = 0;
 }
 
 void AuGLEffects::RenderAntialiasedSurface(GLuint texture, int width, int height, const std::function<void()>& draw)
@@ -1083,6 +1099,7 @@ bool AuGLEffects::LightIntersectsFrustum(const AuGLLight& light) const
 
 AuGLEffects::~AuGLEffects()
 {
+	ReleaseVolClouds();
 	// Clean up textures.
 	for(QVector<AuGLTexture*>::iterator it = m_Textures.begin(); it != m_Textures.end(); it++)
 		delete *it;

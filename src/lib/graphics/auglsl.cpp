@@ -136,6 +136,14 @@ static void LoadLegacyTerrainShaders()
 	}
 }
 
+void AuGLSLHoldSource(bool hold)
+{
+	if(hold)
+		Hashpack::ReadFiles(":glsl.har", s_GLSLProgramSrc);
+	else
+		s_GLSLProgramSrc.clear();
+}
+
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
 void AuGLVAO::CreateForLines(AuOpenGLFunctions& GLf, const AuPointArray& verts, bool closeBoundary, GLenum usage)
@@ -2368,6 +2376,23 @@ AuGLSLShader::AuGLSLShader(AuOpenGLFunctions& GLf, GLenum shaderType, const QStr
 	}
 
 	// Resolve our special includes.
+	static const char* const volIncludes[7][2] =
+	{
+		{ "#VolCloudRingSide", "H_VolCloudRingAir.glsl" },
+		{ "#VolCloudRing", "H_VolCloudRing.glsl" },
+		{ "#VolCloudAir", "H_VolCloudAir.glsl" },
+		{ "#VolCloudGlobeSide", "H_VolCloudGlobeAir.glsl" },
+		{ "#VolCloudLight", "H_VolCloudLight.glsl" },
+		{ "#DitherFrag", "H_Dither.glsl" },
+		{ "#VolCloudCommon", "H_VolCloud.glsl" }
+	};
+	for(int v=0; v<7; v++)
+		if(src.contains(volIncludes[v][0]))
+		{
+			QHash<QString, QByteArray>::const_iterator vci = s_GLSLProgramSrc.find(QString::fromLatin1(volIncludes[v][1]));
+			if(vci != s_GLSLProgramSrc.end() && !(*vci).isEmpty())
+				src.replace(QByteArray(volIncludes[v][0]), AuUncompress(*vci, __FILE__, __LINE__, shaderName));
+		}
 	if(src.contains("#FloraVertex"))
 		src.replace("#FloraVertex", qUncompress(s_GLSLProgramSrc.value(QStringLiteral("H_FloraVertex.glsl"))));
 	src.replace("FLORA_INSTANCE_TEXELS", QByteArray::number(AuGLPlantInstance::Texels));

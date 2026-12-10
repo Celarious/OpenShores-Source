@@ -567,6 +567,8 @@ private:
 
 	int									m_DrawBody;				// 0=no, 1=yes, 2=headless
 	int									m_DrawClouds;			// 0=no, 1=thin, 2=thick, 3=thickest
+	int									m_CloudMode;			// 0=classic, 1=volumetric
+	int									m_CloudVolumeScale;		// 100, 50, or 25 percent
 	bool								m_DrawGun;
 	bool								m_DrawFramedPictures;	// Download pictures for picture frames.
 	bool								m_DrawHelmetHUDAlways;	// When true, helmet HUD appears even if screen elements are off.
@@ -1829,6 +1831,16 @@ public:
 		return m_DrawClouds;
 	}
 
+	inline int CloudMode() const
+	{
+		return m_CloudMode;
+	}
+
+	inline int CloudVolumeScale() const
+	{
+		return m_CloudVolumeScale;
+	}
+
 	inline bool DrawFramedPictures() const
 	{
 		return m_DrawFramedPictures;
@@ -2852,6 +2864,8 @@ public:
 	void SetDrawBodyModel(int drawBody);
 
 	void SetDrawClouds(int drawClouds);
+	void SetCloudMode(int cloudMode);
+	void SetCloudVolumeScale(int percent);
 
 	void SetDrawFramedPictures(bool drawFramedPictures);
 

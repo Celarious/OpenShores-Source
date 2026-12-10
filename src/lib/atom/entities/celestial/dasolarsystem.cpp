@@ -11,6 +11,7 @@
 #include "audice.h"
 #include "augleffects.h"
 #include "auglobal.h"
+#include "auvolclouds.h"
 #include "aunoise.h"
 #include "auParticleSystem.h"
 #include "ausegment.h"
@@ -1619,11 +1620,43 @@ static void ReportRenderCounters()
 
 // Renders an entire scene from the perspective of this object.
 // View transformation has already been set up.
+static void CollectVolBodies(const DaAtom& atom, const AuMatrix4x4& model, AuVolClouds& vol)
+{
+	DaAtomList subs;
+	atom.ListNormalSubatoms(subs);
+	for(DaAtomList::const_iterator it = subs.cbegin(); it != subs.cend(); it++)
+	{
+		const DaWorld* world = dynamic_cast<const DaWorld*>(*it);
+		if(!world && !dynamic_cast<const DaStar*>(*it))
+			continue;
+		if((*it)->IsInstanceUniverse())
+			continue;
+		const AuMatrix4x4 subModel = model * (*it)->Transform();
+		if(world && !dynamic_cast<const DaWorldRingSection*>(world) && !dynamic_cast<const DaWorldRing*>(world))
+		{
+			double radius = world->GlobeRadius();
+			const DaWorldGasGiant* giant = dynamic_cast<const DaWorldGasGiant*>(world);
+			if(giant)
+				radius = giant->SeaLevelRadius();
+			if(radius > 0)
+				vol.AddBody(subModel.Translation(), radius, world->Id().GetID());
+		}
+		CollectVolBodies(**it, subModel, vol);
+	}
+}
+
 void DaSolarSystem::RenderEnvironment(const AuMatrix4x4& projection, const AuMatrix4x4& farProjection, const AuMatrix4x4& model,
 		AuAtomRenderInfo& ari, DaPerson* sceneAtom)
 {
 	if(AuRenderCounters::s_On)
 		ReportRenderCounters();
+
+	ari.re->SetVolCloudView(g_Au.CloudMode() == 1 && g_Au.DrawClouds() > 0);
+	if(!ari.re->VolCloudView())
+	{
+		DaWorldRingSection::VolRingRelease(*ari.re);
+		ari.re->ReleaseVolClouds();
+	}
 
 	// Set up lighting for the scene.
 	// Must include inverse camera projection so world location of lights is proper
@@ -1631,6 +1664,13 @@ void DaSolarSystem::RenderEnvironment(const AuMatrix4x4& projection, const AuMat
 	// the shader.
 	AuMatrix4x4 tmodel = model * sceneAtom->EnvTransform().Inverse();
 	SetupLights(sceneAtom, tmodel, *ari.re);
+
+	AuVolClouds::SetLightEye(model.Project(sceneAtom->CameraOffset()), !ari.IsViewFirstPerson() && !sceneAtom->RemoteCameraId());
+	if(ari.re->VolCloudView())
+	{
+		ari.re->VolClouds()->ClearBodies();
+		CollectVolBodies(*this, tmodel, *ari.re->VolClouds());
+	}
 
 	// Render the solar system's environment first.
 	if(!sceneAtom->IsEyeUnderWater())
@@ -1761,6 +1801,8 @@ void DaSolarSystem::RenderEnvironment(const AuMatrix4x4& projection, const AuMat
 				shadScRingworldFog, PASS_NearBlend);
 	}
 	ari.re->GLSL().ClearFogLayer();
+	ari.re->SetVolCloudView(false);
+	AuVolClouds::SetLightEye(AuPoint(0, 0, 0), false);
 }
 
 void DaSolarSystem::RenderWormholes(const AuMatrix4x4& projection, const AuMatrix4x4& model, RENDERPASS pass, AuGLEffects& re,

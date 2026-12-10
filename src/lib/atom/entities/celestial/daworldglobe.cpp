@@ -25,6 +25,8 @@
 #include "auterraininfo.h"
 #include "auvillage.h"
 #include "auviewfrustum.h"
+#include "auvolclouds.h"
+#include "auwxstorms.h"
 #include "auzoneresource.h"
 #include "daanimal.h"
 #include "daarena.h"
@@ -316,6 +318,16 @@ DaWorldGlobe::DaWorldGlobe()
 	m_WindDir = 1000;	// Starting value is undetermined.
 	m_WindForce = -1;	// Starting value is undetermined.
 	m_glTexWx = 0;
+	m_glTexVolWx = 0;
+	m_glTexVolWind = 0;
+	m_WxUDays = 0;
+	m_WxSPDay = 0;
+	m_WxVPDay = 0;
+	m_WxStorms = 0;
+	m_VolLogRh = 1;
+	m_VolWindLo = 0;
+	m_VolWindHi = 1;
+	m_VolUnderWater = false;
 	m_ViewerNear = false;
 	m_WxMaxSP = 0;
 	m_WxMaxVP = 0;
@@ -332,6 +344,8 @@ DaWorldGlobe::DaWorldGlobe()
 
 DaWorldGlobe::~DaWorldGlobe()
 {
+	delete m_WxStorms;
+	m_WxStorms = 0;
 	DiscardCityTerrainInvalidation();
 	/*
 #if !defined(QT_NO_DEBUG)
@@ -506,6 +520,16 @@ DaWorldGlobe::DaWorldGlobe(const DaWorldGlobe &rhs) : DaWorldSphere(rhs)
 	m_WindForce = rhs.m_WindForce;
 	m_Wx = rhs.m_Wx;
 	m_glTexWx = 0;
+	m_glTexVolWx = 0;
+	m_glTexVolWind = 0;
+	m_WxUDays = 0;
+	m_WxSPDay = 0;
+	m_WxVPDay = 0;
+	m_WxStorms = 0;
+	m_VolLogRh = 1;
+	m_VolWindLo = 0;
+	m_VolWindHi = 1;
+	m_VolUnderWater = false;
 	m_ViewerNear = false;
 	m_WxMaxSP = rhs.m_WxMaxSP;
 	m_WxMaxVP = rhs.m_WxMaxVP;
@@ -1530,7 +1554,9 @@ void DaWorldGlobe::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtom
 		{
 			// Eye is under water.
 			// Render atmosphere opaque when eye is under water.
+			m_VolUnderWater = true;
 			RenderAtmosphere(projection, model, *ari.re, ari.mm, 0, viewerAlt, !ari.IsViewTopDown(), atmillum, 1);
+			m_VolUnderWater = false;
 
 			// When eye is under water, we must render the sea surface after the atmosphere or the atmosphere doesn't work.
 			// Sea globe is not rendered when we do not have the low tessellation model or the polygon collisions look bad.
@@ -1719,6 +1745,8 @@ void DaWorldGlobe::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtom
 			shadScGlobeFog, shadScRingworld, shadScRingworldFog);
 }
 
+static bool s_VolOverhead = false;
+
 // Render atmosphere and weather.
 // We "know" the scene atom is at this planet, either inside or outside the atmosphere.
 void DaWorldGlobe::RenderLast(const AuMatrix4x4& projection, AuAtomRenderInfo& ari, AuModelMatrixHash& rmod,
@@ -1770,8 +1798,12 @@ void DaWorldGlobe::RenderLast(const AuMatrix4x4& projection, AuAtomRenderInfo& a
 			ari.re->GLSL().ClearFogLayer();
 
 		//qDebug() << "DaWorldGlobe::RenderLast" << Id() << Name();
-		RenderAtmosphere(projection, model, *ari.re, ari.mm, 0, viewerAlt, !ari.IsViewTopDown(), atmillum, atmalpha,
+		m_VolUnderWater = sceneAtom->IsEyeUnderWater();
+		s_VolOverhead = ari.IsViewTopDown() && AuVolClouds::LightEyeOn();
+		RenderAtmosphere(projection, model, *ari.re, ari.mm, 0, viewerAlt, !ari.IsViewTopDown() || s_VolOverhead, atmillum, atmalpha,
 				fatmd * (1.f - weatherFogLocal), weatherFogLocal, fogR, fogG, fogB);
+		s_VolOverhead = false;
+		m_VolUnderWater = false;
 
 		// Render smoke at volcanos, vents and bomb craters.
 		if(HasAtmosphere())
@@ -2743,6 +2775,119 @@ void DaWorldGlobe::RenderSeaGlobe(const AuMatrix4x4& projection, const AuMatrix4
 	}
 }
 
+bool DaWorldGlobe::VolCloudsActive(AuGLEffects& re)
+{
+	if(!re.VolCloudView() || !HasAtmosphere() || !m_glTexWx)
+	{
+		VolCloudsRelease(re);
+		return false;
+	}
+	if(!re.VolClouds()->Ready())
+		return false;
+	if(!m_glTexVolWx && !AuVolCloudBuildWxTextures(re, *this, m_Wx, GenSeed(), m_glTexVolWx, m_glTexVolWind,
+			m_VolLogRh, m_VolWindLo, m_VolWindHi))
+		return false;
+	if(!m_WxStorms)
+		m_WxStorms = new AuWxStorms(Id().GetID());
+	return true;
+}
+
+void DaWorldGlobe::VolCloudsRelease(AuGLEffects& re)
+{
+	if(m_glTexVolWx)
+	{
+		re.glDeleteTextures(1, &m_glTexVolWx);
+		m_glTexVolWx = 0;
+	}
+	if(m_glTexVolWind)
+	{
+		re.glDeleteTextures(1, &m_glTexVolWind);
+		m_glTexVolWind = 0;
+	}
+	delete m_WxStorms;
+	m_WxStorms = 0;
+}
+
+void DaWorldGlobe::VolCloudStormWork(double viewDistance)
+{
+	if(!m_WxStorms)
+		return;
+	if(viewDistance > FeetPerOrbit()*2)
+	{
+		m_WxStorms->Clear();
+		return;
+	}
+	AuVolCloudStepStorms(*m_WxStorms, *this, m_Wx, AuWxProfile::Of(*this), m_WxUDays, m_WxSPDay, m_WxVPDay,
+			!(Id().GetID() & 0x01));
+}
+
+void DaWorldGlobe::VolCloudFill(AuVolCloudWorld& w, AuGLEffects& re, const AuMatrix4x4& model, bool scatter) const
+{
+	const AuWxProfile wx = AuWxProfile::Of(*this);
+	w.ringId = 0;
+	w.ringInner = 0.f;
+	w.ringOuter = 0.f;
+	w.ringSeed = 0.f;
+	{
+		DaAtomList worldSubs;
+		ListSubatoms(worldSubs);
+		for(DaAtomList::const_iterator si = worldSubs.cbegin(); si != worldSubs.cend(); si++)
+		{
+			const DaWorldRing* ring = dynamic_cast<const DaWorldRing*>(*si);
+			if(!ring)
+				continue;
+			double inside, outside;
+			ring->Radii(inside, outside);
+			double rad = ring->Location().Length();
+			w.ringId = ring->Id().GetID();
+			w.ringInner = (float)(rad - inside);
+			w.ringOuter = (float)(rad + outside);
+			w.ringSeed = (float)(ring->GenSeed()%1009)/1009.f;
+			break;
+		}
+	}
+	w.texLogWx = m_glTexVolWx;
+	w.texWind = m_glTexVolWind;
+	w.offSP = m_WxSPOffset;
+	w.offVP = m_WxVPOffset;
+	w.cells[0] = (float)m_Wx.Width();
+	w.cells[1] = (float)m_Wx.Height();
+	float low = m_Wx.LayerAltitude(*this, AuWeather::LowClouds);
+	w.surfRadius = (float)SeaLevelRadius();
+	w.layerRadius = w.surfRadius + low;
+	w.liftFeet = (m_Wx.LayerAltitude(*this, AuWeather::MiddleClouds) - low)*.5f;
+	w.profA[0] = wx.storm;
+	w.profA[1] = wx.hail;
+	w.profA[2] = wx.blizzard;
+	w.profA[3] = wx.dust;
+	w.profB[0] = wx.ash;
+	w.profB[1] = wx.iceHaze;
+	w.profB[2] = wx.fog;
+	w.profB[3] = (float)wx.special;
+	for(int c=0; c<3; c++)
+	{
+		w.dustColor[c] = wx.dustColor[c];
+		w.cloudColor[c] = wx.cloudColor[c];
+	}
+	w.cloudScale = MAX(MIN(1.f, (wx.cloudScale - .35f)/1.85f), 0.f);
+	w.logRh = m_VolLogRh;
+	w.windLo = m_VolWindLo;
+	w.windHi = m_VolWindHi;
+	const AuGLSun& sun = re.Sun(0);
+	w.sunPos = model.UnProject(sun.m_LocX, sun.m_LocY, sun.m_LocZ);
+	w.sunColor[0] = sun.m_Enabled ? sun.m_ColorR : 0.f;
+	w.sunColor[1] = sun.m_Enabled ? sun.m_ColorG : 0.f;
+	w.sunColor[2] = sun.m_Enabled ? sun.m_ColorB : 0.f;
+	w.sunAtten = sun.m_Attenuation > 0.f ? sun.m_Attenuation : 1.f;
+	w.sunRadius = sun.m_DiskRadius;
+	double eyeAlt = AuPoint(model.UnProject(AuVolClouds::LightEyeOn()
+			? AuVolClouds::LightEye() : re.EyeLocation())).Length() - SeaLevelRadius();
+	re.VolClouds()->FillAir(w, AtmosphereColor(), MSLAtmosphereDensity(), wx.fog, eyeAlt, (float)AtmosphereTopMSL(), scatter);
+	re.VolClouds()->FillLights(w, model, Id().GetID(), SeaLevelRadius(), FindParentSolarSystem()->StarLight());
+	if(m_WxStorms)
+		AuVolCloudFillStorms(w, *m_WxStorms, Id().GetID());
+}
+
 void DaWorldGlobe::CreateWeatherRenderData(AuGLEffects& re, AuGLModelMaker& mm)
 {
 	if(HasAtmosphere() && m_glTexWx == 0)
@@ -2922,6 +3067,18 @@ void DaWorldGlobe::RenderAtmosphere(const AuMatrix4x4& projection, const AuMatri
 
 			GLfloat a = (float)m_byAtmDensity/100.f;			// Range is 0.0 for 0% density to 1.0 for 100% density.
 
+			bool vol = clouds && !m_VolUnderWater && VolCloudsActive(re);
+			AuVolCloudWorld volWorld;
+			bool volCaptured = false;
+			if(vol)
+			{
+				VolCloudStormWork(AuPoint(model.UnProject(re.EyeLocation())).Length());
+				VolCloudFill(volWorld, re, model, true);
+				volCaptured = re.VolClouds()->Capture(projection, model);
+				if(volCaptured)
+					re.VolClouds()->DrawShadow(volWorld, .62f);
+			}
+
 			// Atmosphere and clouds require blending.
 			re.glEnable(GL_BLEND);
 			re.glBlendFunc(GL_SRC_ALPHA, GL_ONE);
@@ -2963,7 +3120,16 @@ void DaWorldGlobe::RenderAtmosphere(const AuMatrix4x4& projection, const AuMatri
 			re.glFrontFace(GL_CW);
 
 			// Cloud layers.
-			if(clouds && g_Au.DrawClouds())
+			if(vol && volCaptured)
+			{
+				re.VolClouds()->SetOverhead(s_VolOverhead);
+				re.VolClouds()->DrawHaze(volWorld, m_Atmosphere, projection * model, atmIllumination*.7f);
+				if(!s_VolOverhead ||
+						AuPoint(model.UnProject(re.EyeLocation())).Length() < volWorld.layerRadius - .1*volWorld.liftFeet)
+					re.VolClouds()->DrawVolume(volWorld, atmIllumination, g_Au.CloudVolumeScale());
+				re.VolClouds()->SetOverhead(false);
+			}
+			else if(clouds && !s_VolOverhead && g_Au.DrawClouds())
 			{
 				// Select a color for the clouds.
 				QColor cloudColor;
@@ -3138,8 +3304,36 @@ void DaWorldGlobe::RenderAtmosphere(const AuMatrix4x4& projection, const AuMatri
 			QColor atmColor = AtmosphereColor();
 			GLfloat a = (float)m_byAtmDensity/100.f;			// Range is 0.0 for 0% density to 1.0 for 100% density.
 
+			bool vol = clouds && VolCloudsActive(re);
+			AuVolCloudWorld volWorld;
+			bool volCaptured = false;
+			float volHand = 0.f;
+			if(vol)
+			{
+				double viewDistance = AuPoint(model.UnProject(re.EyeLocation())).Length();
+				VolCloudStormWork(viewDistance);
+				VolCloudFill(volWorld, re, model, false);
+				volCaptured = re.VolClouds()->Capture(projection, model);
+				if(volCaptured)
+				{
+					double sw = FeetPerOrbit()/2;
+					volHand = (float)((viewDistance - sw*.2)/(sw*.4));
+					volHand = volHand < 0.f ? 0.f : volHand > 1.f ? 1.f : volHand;
+					volHand = volHand*volHand*(3.f - 2.f*volHand);
+					re.VolClouds()->DrawShadow(volWorld, .62f);
+					if(volHand < 1.f)
+					{
+						re.VolClouds()->DrawHaze(volWorld, m_Atmosphere, projection * model, atmIllumination*.7f);
+						re.VolClouds()->DrawVolume(volWorld, .4f, g_Au.CloudVolumeScale());
+					}
+				}
+			}
+
 			// We must draw from lowest level to the highest level so blending looks right.
-			if(clouds && g_Au.DrawClouds())
+			if(vol && volCaptured)
+			{
+			}
+			else if(clouds && g_Au.DrawClouds())
 			{
 				// Select a color for the clouds.
 				QColor cloudColor;
@@ -3257,7 +3451,7 @@ void DaWorldGlobe::RenderAtmosphere(const AuMatrix4x4& projection, const AuMatri
 
 			// Render outer atmosphere shell.
 			int shells = 20;
-			re.GLSL().AtmosphereShader().SetAtmosphereAlpha(a/shells);
+			re.GLSL().AtmosphereShader().SetAtmosphereAlpha(a/shells*(1.f - volHand));
 			double baseRad = SeaLevelRadius();
 			double topRad = AtmosphereRadius();
 			double spanRad = topRad - baseRad;
@@ -3266,6 +3460,16 @@ void DaWorldGlobe::RenderAtmosphere(const AuMatrix4x4& projection, const AuMatri
 				double rad = baseRad + spanRad * shell / shells;
 				re.GLSL().AtmosphereShader().SetAtmosphereRadius(rad);
 				m_Atmosphere.DrawGL();
+			}
+
+			if(volCaptured && volHand > 0.f)
+			{
+				const bool legacyCitySurface = HasLegacyCitySurface() && m_glTexNearSurface;
+				const GLuint surfaceTexture = legacyCitySurface ? m_glTexNearSurface : m_glTexFarSurface;
+				re.GLSL().AtmosphereShader().Deselect();
+				re.VolClouds()->DrawGlobe(volWorld, m_Atmosphere, projection * model, surfaceTexture, atmColor.redF(),
+						atmColor.greenF(), atmColor.blueF(), (float)m_byAtmDensity/200.f, atmIllumination,
+						OrbitZone() == OZONE_Inferno || legacyCitySurface, volHand, true);
 			}
 
 			m_Atmosphere.DeselectGL();
@@ -3300,7 +3504,18 @@ void DaWorldGlobe::RenderAtmosphere(const AuMatrix4x4& projection, const AuMatri
 			// Viewer is not inside the atmosphere but can see the contents of the atmosphere from a distance.
 			m_Atmosphere.SelectGL();
 
-			if(viewerContext == 2 && g_Au.DrawClouds())
+			if(viewerContext == 2 && VolCloudsActive(re))
+			{
+				double viewDistance = AuPoint(model.UnProject(re.EyeLocation())).Length();
+				VolCloudStormWork(viewDistance);
+				AuVolCloudWorld volWorld;
+				VolCloudFill(volWorld, re, model, false);
+				re.VolClouds()->SetView(projection, model);
+				re.VolClouds()->DrawGlobe(volWorld, m_Atmosphere, projection * model, surfaceTexture, atmColor.redF(),
+						atmColor.greenF(), atmColor.blueF(), atmAlpha, atmIllumination,
+						OrbitZone() == OZONE_Inferno || legacyCitySurface, 1.f, false);
+			}
+			else if(viewerContext == 2 && g_Au.DrawClouds())
 			{
 				// Draw world with clouds
 				if(OrbitZone() == OZONE_Inferno || legacyCitySurface)
@@ -4967,6 +5182,7 @@ void DaWorldGlobe::DeleteDeviceObjects(AuAtomRenderInfo& ari)
 	DeleteFloraDeviceObjects(*ari.re, ari.mm);
 
 	// Textures associated with my id were freed by the base class. I just need to forget about them.
+	VolCloudsRelease(*ari.re);
 	m_glTexWx = 0;
 }
 
@@ -5055,7 +5271,9 @@ void DaWorldGlobe::AnimateDeviceObjects(AuAtomRenderInfo& ari, const DaPerson* s
 
 	// Weather movement.
 	{
-		double rRealDays = (double)g_Au.CoordinatedTime().MSecsSinceEpoch() / (double)MillisecondsPerDay();
+		double rRealDays = (double)(g_Au.CloudMode() == 1
+				? AuWxStorms::SteadyMSecs(g_Au.CoordinatedTime().MSecsSinceEpoch())
+				: g_Au.CoordinatedTime().MSecsSinceEpoch()) / (double)MillisecondsPerDay();
 		double rUYears = rRealDays / RealDaysPerUYear();		// This is how many years have passed in the game universe.
 		double rUDays = rUYears * DaysPerYear();				// How many days have passed.
 		if(IsHengeActive())// || true)
@@ -5072,6 +5290,9 @@ void DaWorldGlobe::AnimateDeviceObjects(AuAtomRenderInfo& ari, const DaPerson* s
 		double vpday = vpfpd/pfpd;		// VP periods per day.
 		double spper = spday * rUDays;	// Current SP period
 		double vpper = vpday * rUDays;	// Current VP period
+		m_WxUDays = rUDays;
+		m_WxSPDay = spday;
+		m_WxVPDay = vpday;
 
 		// Calculate movement amount from the fractional period that we're in.
 		// Use the id to determine if this body rotates clockwise or counter-clockwise.
@@ -5142,6 +5363,17 @@ void DaWorldGlobe::AnimateDeviceObjects(AuAtomRenderInfo& ari, const DaPerson* s
 
 void DaWorldGlobe::WeatherAt(const AuGlobeLLF& ll, float altitudeMSL, float& relHumidity, float& oat, float& bar) const
 {
+	if(m_WxStorms)
+	{
+		float lon = ll.Longitude(), lat = ll.Latitude(), arm = 1.f;
+		if(m_WxStorms->Warp(lon, lat, arm))
+		{
+			m_Wx.ConditionsAt(*this, AuGlobeLLF(lon, lat), altitudeMSL, m_WxSPOffset, m_WxVPOffset, relHumidity, oat, bar);
+			if(relHumidity > 1.f)
+				relHumidity = 1.f + (relHumidity - 1.f)*arm;
+			return;
+		}
+	}
 	m_Wx.ConditionsAt(*this, ll, altitudeMSL, m_WxSPOffset, m_WxVPOffset, relHumidity, oat, bar);
 }
 

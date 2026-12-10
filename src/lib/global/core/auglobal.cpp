@@ -254,6 +254,12 @@ void AuGlobal::Init(MODE mode, const QString& appName, const QString& company, D
 	m_DrawClouds = m_Settings.readNumEntry("/Settings/DrawClouds", 3);
 	if(m_DrawClouds < 0 || m_DrawClouds > 3)
 		m_DrawClouds = 3;
+	m_CloudMode = m_Settings.readNumEntry("/Settings/CloudMode", 1);
+	if(m_CloudMode < 0 || m_CloudMode > 1)
+		m_CloudMode = 1;
+	m_CloudVolumeScale = m_Settings.readNumEntry("/Settings/CloudVolumeScale", 50);
+	if(m_CloudVolumeScale != 100 && m_CloudVolumeScale != 25)
+		m_CloudVolumeScale = 50;
 	m_DrawFramedPictures = m_Settings.readBoolEntry("/Settings/DrawFramedPictures", true);
 	m_DrawGun = m_Settings.readBoolEntry("/Settings/DrawGun", true);
 	m_DrawHelmetHUDAlways = m_Settings.readBoolEntry("/Settings/DrawHelmetHUDAlways", true);
@@ -2830,6 +2836,18 @@ void AuGlobal::SetDrawClouds(int drawClouds)
 	if(m_DrawClouds < 0 || m_DrawClouds > 3)
 		m_DrawClouds = 3;
 	m_Settings.writeEntry("/Settings/DrawClouds", m_DrawClouds);
+}
+
+void AuGlobal::SetCloudMode(int cloudMode)
+{
+	m_CloudMode = cloudMode == 1 ? 1 : 0;
+	m_Settings.writeEntry("/Settings/CloudMode", m_CloudMode);
+}
+
+void AuGlobal::SetCloudVolumeScale(int percent)
+{
+	m_CloudVolumeScale = percent == 100 || percent == 25 ? percent : 50;
+	m_Settings.writeEntry("/Settings/CloudVolumeScale", m_CloudVolumeScale);
 }
 
 void AuGlobal::SetDrawFramedPictures(bool drawFramedPictures)

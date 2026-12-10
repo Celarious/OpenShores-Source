@@ -14,6 +14,8 @@
 class Au3dsGLSLModelInstance;
 class AuFogOfWar;
 class AuGLModelMaker;
+class AuWxStorms;
+struct AuVolCloudWorld;
 struct AuSeaPreparation;
 struct AuCityTerrainInvalidation;
 class AuZoneResource;
@@ -89,6 +91,8 @@ private:
 	GLuint								m_glTexNearSurface;		// Generated planet surface texture for nearby render.
 	bool								m_glTexNearValid;		// Set false when the surface texture needs to be regenerated.
 	GLuint								m_glTexWx;				// OpenGL weather texture id.
+	GLuint								m_glTexVolWx;
+	GLuint								m_glTexVolWind;
 	Au3dsGLSLModelInstance*				m_HengeColumn;
 	Au3dsGLSLModelInstance*				m_HengeFirePit;
 	Au3dsGLSLModelInstance*				m_HengeRock;
@@ -109,6 +113,14 @@ private:
 	float								m_WxMinVP;
 	float								m_WxSPOffset;
 	float								m_WxVPOffset;
+	double								m_WxUDays;
+	double								m_WxSPDay;
+	double								m_WxVPDay;
+	AuWxStorms*							m_WxStorms;
+	float								m_VolLogRh;
+	float								m_VolWindLo;
+	float								m_VolWindHi;
+	bool								m_VolUnderWater;
 	mutable QImage*						m_Surface;				// Created on client for consoles and map. -1 = requested.
 
 	// Transient data used to manage display of flora.
@@ -1014,6 +1026,11 @@ public:
 
 protected:
 	void CreateWeatherRenderData(AuGLEffects& re, AuGLModelMaker& mm);
+
+	bool VolCloudsActive(AuGLEffects& re);
+	void VolCloudsRelease(AuGLEffects& re);
+	void VolCloudStormWork(double viewDistance);
+	void VolCloudFill(AuVolCloudWorld& w, AuGLEffects& re, const AuMatrix4x4& model, bool scatter) const;
 
 	void RenderAtmosphere(const AuMatrix4x4& projection, const AuMatrix4x4& model, AuGLEffects& re, AuGLModelMaker& mm,
 			int viewerContext, double viewerAlt, bool clouds, float atmIllumination, float atmOpacity, float scatterDensity=0,
