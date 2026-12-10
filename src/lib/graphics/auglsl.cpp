@@ -1090,6 +1090,7 @@ void AuGLSL::CreatePrograms()
 	m_AquaticFlora = new AuGLSLAquaticFlora;
 	m_AquaticFloraRingworld = new AuGLSLAquaticFloraRingworld;
 	m_Atmosphere = new AuGLSLAtmosphere;
+	m_Aurora = new AuGLSLAurora;
 	m_AtmosphereRingworld = new AuGLSLAtmosphereRingworld;
 	m_BlackHole = new AuGLSLBlackHole;
 	m_BlackHoleSphere = new AuGLSLBlackHoleSphere;
@@ -1234,6 +1235,7 @@ void AuGLSL::DestroyPrograms(bool deleteGLPrograms)
 		m_AquaticFlora->DeleteProgram();
 		m_AquaticFloraRingworld->DeleteProgram();
 		m_Atmosphere->DeleteProgram();
+		m_Aurora->DeleteProgram();
 		m_AtmosphereRingworld->DeleteProgram();
 		m_BlackHole->DeleteProgram();
 		m_BlackHoleSphere->DeleteProgram();
@@ -1362,6 +1364,7 @@ void AuGLSL::DestroyPrograms(bool deleteGLPrograms)
 	delete m_AquaticFlora;
 	delete m_AquaticFloraRingworld;
 	delete m_Atmosphere;
+	delete m_Aurora;
 	delete m_AtmosphereRingworld;
 	delete m_BlackHole;
 	delete m_BlackHoleSphere;
@@ -1708,6 +1711,7 @@ void AuGLSL::Initialize(AuOpenGLFunctions& GLf, unsigned int maxLights)
 	m_AquaticFlora->Build(GLf, opt);
 	m_AquaticFloraRingworld->Build(GLf, opt);
 	m_Atmosphere->Build(GLf, opt);
+	m_Aurora->Build(GLf, opt);
 	m_AtmosphereRingworld->Build(GLf, opt);
 	m_BlackHole->Build(GLf, opt);
 	m_BlackHoleSphere->Build(GLf, opt);
@@ -6085,6 +6089,58 @@ void AuGLSLAtmosphere::Build(AuOpenGLFunctions& GLf, const AuGLSLProgramOpt& opt
 		m_sunPosition[sun] = GetUniformLoc(QString("light.sun%1.position").arg(sun));
 		m_sunRadius[sun] = GetUniformLoc(QString("light.sun%1.radius").arg(sun));
 	}
+}
+
+//-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
+
+void AuGLSLAurora::Build(AuOpenGLFunctions& GLf, const AuGLSLProgramOpt& opt)
+{
+	AuGLSLProgram::Build(GLf, opt);
+
+	if(s_DebugGLSL)
+		qDebug() << "AuGLSLAurora::Build";
+	Q_ASSERT(!m_Program);
+	m_Program = m_GLf->glCreateProgram();
+
+	AuGLSLShader vs(*m_GLf, GL_VERTEX_SHADER, "Aurora.v", opt.MaxLights());
+	m_GLf->glAttachShader(m_Program, vs.Id());
+
+	AuGLSLShader fs(*m_GLf, GL_FRAGMENT_SHADER, "Aurora.f", opt.MaxLights());
+	m_GLf->glAttachShader(m_Program, fs.Id());
+
+	m_GLf->glBindAttribLocation(m_Program, 0, "position");
+	m_GLf->glBindFragDataLocation(m_Program, 0, "fragColor");
+
+	m_GLf->glLinkProgram(m_Program);
+	GLint linked;
+	m_GLf->glGetProgramiv(m_Program, GL_LINK_STATUS, &linked);
+#if !defined(QT_NO_DEBUG)
+	DumpProgramInfoLog();
+#endif
+	if(!linked)
+	{
+		AuGLSLErr mb(QObject::tr("Shader Linking Error"),
+				QObject::tr("<html>Failed to link <b>%2</b> shader.<br>"
+					"This is a critical error. "
+					"The program must abort.<br><br>%1</html>")
+				.arg(GetProgramInfoLog())
+				.arg("Aurora"));
+		mb.exec();
+	}
+
+	m_GLf->glDetachShader(m_Program, vs.Id());
+	m_GLf->glDeleteShader(vs.Id());
+
+	m_GLf->glDetachShader(m_Program, fs.Id());
+	m_GLf->glDeleteShader(fs.Id());
+
+	m_GLf->glUseProgram(m_Program);
+
+	m_atmRadius = GetUniformLoc("atmRadius");
+	m_auroraColor = GetUniformLoc("auroraColor");
+	m_auroraTime = GetUniformLoc("auroraTime");
+	m_pmv = GetUniformLoc("pmv");
+	m_sunDir = GetUniformLoc("sunDir");
 }
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|

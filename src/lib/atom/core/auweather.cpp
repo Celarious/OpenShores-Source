@@ -52,6 +52,7 @@ AuWxProfile::AuWxProfile()
 	{
 		cloudColor[c] = 1.f;
 		dustColor[c] = 0.f;
+		auroraColor[c] = 0.f;
 	}
 	fog = 0.f;
 	storm = 0.f;
@@ -60,6 +61,7 @@ AuWxProfile::AuWxProfile()
 	dust = 0.f;
 	ash = 0.f;
 	iceHaze = 0.f;
+	aurora = 0.f;
 	special = WXS_None;
 }
 
@@ -120,10 +122,22 @@ AuWxProfile AuWxProfile::Of(const DaWorld& planet, quint32 seed, float wetness)
 		r.Next();
 	if(r.Next() < .35f)
 	{
-		r.Next();
-		r.Next();
+		p.aurora = .35f + r.Next()*.65f;
+		static const float colors[5][3] =
+		{
+			{ .25f, 1.f, .55f }, { .25f, 1.f, .55f }, { .2f, .9f, .95f }, { 1.f, .3f, .35f }, { .75f, .4f, 1.f }
+		};
+		int pick = (int)(r.Next()*5) % 5;
+		for(int c=0; c<3; c++)
+			p.auroraColor[c] = colors[pick][c];
 		if(exotic)
-			r.Next();
+		{
+			float h = r.Next()*6.f;
+			float x = 1.f - fabsf(fmodf(h, 2.f) - 1.f);
+			const float hue[6][3] = { { 1.f, x, 0.f }, { x, 1.f, 0.f }, { 0.f, 1.f, x }, { 0.f, x, 1.f }, { x, 0.f, 1.f }, { 1.f, 0.f, x } };
+			for(int c=0; c<3; c++)
+				p.auroraColor[c] = .2f + .8f*hue[(int)h % 6][c];
+		}
 	}
 
 	if(r.Next() < .1f)

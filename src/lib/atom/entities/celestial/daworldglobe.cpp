@@ -7,6 +7,7 @@
 #include "daworldglobe.h"
 
 #include <QAtomicInt>
+#include <QDateTime>
 #include <QRunnable>
 #include <QThread>
 #include <QThreadPool>
@@ -3115,6 +3116,22 @@ void DaWorldGlobe::RenderAtmosphere(const AuMatrix4x4& projection, const AuMatri
 			m_Atmosphere.DrawGL();
 
 			re.GLSL().AtmosphereShader().Deselect();
+
+			const AuWxProfile wx = AuWxProfile::Of(*this);
+			if(wx.aurora > 0.f)
+			{
+				const AuGLSun& sun0 = re.Sun(0);
+				AuPoint sunDir = model.UnProject(sun0.m_LocX, sun0.m_LocY, sun0.m_LocZ);
+				re.GLSL().AuroraShader().Select();
+				re.GLSL().AuroraShader().SetProjectionModelView(projection * model);
+				re.GLSL().AuroraShader().SetAtmosphereRadius((float)AtmosphereRadius()*.995f);
+				re.GLSL().AuroraShader().SetAurora(wx.auroraColor[0], wx.auroraColor[1], wx.auroraColor[2], wx.aurora,
+						(float)(QDateTime::currentMSecsSinceEpoch() % 3600000)/1000.f);
+				re.GLSL().AuroraShader().SetSunDirection((float)sunDir.x, (float)sunDir.y, (float)sunDir.z);
+				m_Atmosphere.SelectGL();
+				m_Atmosphere.DrawGL();
+				re.GLSL().AuroraShader().Deselect();
+			}
 
 			// Restore normal clockwise triangle facing.
 			re.glFrontFace(GL_CW);

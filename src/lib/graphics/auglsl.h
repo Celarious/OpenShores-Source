@@ -4889,6 +4889,56 @@ public:
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
+class AUGL_DLL AuGLSLAurora : public AuGLSLProgram
+{
+private:
+	GLint								m_atmRadius;
+	GLint								m_auroraColor;
+	GLint								m_auroraTime;
+	GLint								m_pmv;
+	GLint								m_sunDir;
+
+public:
+	AuGLSLAurora()
+	{
+		m_atmRadius = -1;
+		m_auroraColor = -1;
+		m_auroraTime = -1;
+		m_pmv = -1;
+		m_sunDir = -1;
+	}
+
+	virtual void Build(AuOpenGLFunctions& GLf, const AuGLSLProgramOpt& opt);
+
+	virtual QString Name() const
+	{
+		return QString("Aurora");
+	}
+
+	inline void SetAtmosphereRadius(float radius) const
+	{
+		m_GLf->glUniform1f(m_atmRadius, radius);
+	}
+
+	inline void SetAurora(float r, float g, float b, float strength, float seconds) const
+	{
+		m_GLf->glUniform4f(m_auroraColor, r, g, b, strength);
+		m_GLf->glUniform1f(m_auroraTime, seconds);
+	}
+
+	inline void SetProjectionModelView(const AuMatrix4x4& pmv) const
+	{
+		SetUniformMatrix(m_GLf, m_pmv, pmv);
+	}
+
+	inline void SetSunDirection(float x, float y, float z) const
+	{
+		m_GLf->glUniform3f(m_sunDir, x, y, z);
+	}
+};
+
+//-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
+
 class AUGL_DLL AuGLSLAtmosphereRingworld : public AuGLSLProgram
 {
 private:
@@ -23311,6 +23361,7 @@ private:
 	AuGLSLAquaticFlora*					m_AquaticFlora;
 	AuGLSLAquaticFloraRingworld*		m_AquaticFloraRingworld;
 	AuGLSLAtmosphere*					m_Atmosphere;
+	AuGLSLAurora*						m_Aurora;
 	AuGLSLAtmosphereRingworld*			m_AtmosphereRingworld;
 	AuGLSLBlackHole*					m_BlackHole;
 	AuGLSLBlackHoleSphere*				m_BlackHoleSphere;
@@ -23660,6 +23711,11 @@ public:
 	inline AuGLSLAtmosphere& AtmosphereShader()
 	{
 		return *m_Atmosphere;
+	}
+
+	inline AuGLSLAurora& AuroraShader()
+	{
+		return *m_Aurora;
 	}
 
 	inline AuGLSLAtmosphereRingworld& AtmosphereRingworldShader()

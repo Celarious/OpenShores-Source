@@ -55,6 +55,8 @@ struct AuWxProfile
 	float								dustColor[3];
 	float								ash;
 	float								iceHaze;
+	float								aurora;
+	float								auroraColor[3];
 	int									special;
 
 	AuWxProfile();
