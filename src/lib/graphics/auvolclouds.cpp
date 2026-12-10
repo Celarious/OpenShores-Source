@@ -1326,7 +1326,8 @@ void AuVolClouds::DrawVolume(const AuVolCloudWorld& w, float, int scalePercent)
 	m_RE.glDepthMask(GL_FALSE);
 	m_RE.glBindVertexArray(m_EmptyVAO);
 
-	bool temporal = m_Temporal && m_Temporal->Linked() && CreateHistTargets(lowW, lowH);
+	const bool outsideCloudTop = m_Eye.Length() > w.layerRadius + 2.6*w.liftFeet;
+	bool temporal = !outsideCloudTop && m_Temporal && m_Temporal->Linked() && CreateHistTargets(lowW, lowH);
 	bool reuse = false;
 	if(temporal)
 	{

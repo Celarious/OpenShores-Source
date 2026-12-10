@@ -154,8 +154,15 @@ void main()
 	}
 	if((volFlags & 2) != 0)
 	{
-		t1 = min(t1, sceneDist);
-		t3 = min(t3, sceneDist);
+		float stopDist = sceneDist;
+		if(eyeR > rT)
+		{
+			float discS = b*b - (cc - airGround*airGround);
+			if(discS > 0. && -b - sqrt(discS) > 0.)
+				stopDist = min(stopDist, -b - sqrt(discS));
+		}
+		t1 = min(t1, stopDist);
+		t3 = min(t3, stopDist);
 	}
 	if(t1 <= t0)
 		return;
@@ -167,8 +174,11 @@ void main()
 
 	bool byDistance = (volFlags & 8) != 0;
 	int samples = byDistance ? int(float(volSamples)*clamp(1.1 - t0/30000., .35, 1.)) : volSamples;
+	if(eyeR > rT)
+		samples = max(samples, 32);
 	float span = (t1 - t0) + max(t3 - t2, 0.);
-	float coarse = byDistance ? max(max(span/float(samples)*1.5, 70.), t0*.012) : span/float(samples)*1.5;
+	float distStep = eyeR > rT ? 0. : t0*.012;
+	float coarse = byDistance ? max(max(span/float(samples)*1.5, eyeR > rT ? 40. : 70.), distStep) : span/float(samples)*1.5;
 	float stepLen = coarse;
 	float t = t0 + stepLen*blue;
 	float T = 1.;
@@ -226,7 +236,8 @@ void main()
 			float fd = 1. - dot(unit, flashP[k].xyz);
 			col += vec3(.75, .8, 1.)*exp(-fd/flashRadius)*flashP[k].w*.9;
 		}
-		float alpha = 1. - exp(-den*SIGMA*stepLen);
+		float ds = min(stepLen, t1 - t);
+		float alpha = 1. - exp(-den*SIGMA*ds);
 		sum += col*alpha*T;
 		distSum += t*alpha*T;
 		distW += alpha*T;
