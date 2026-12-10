@@ -17,6 +17,7 @@ class AuMsgDialog;
 class QCheckBox;
 class QKeyEvent;
 class QLineEdit;
+class QNetworkReply;
 class QPushButton;
 class QStackedLayout;
 
@@ -29,6 +30,7 @@ class AuIntro : public AuIntroBase
 	int									m_CreateAvatarIdx;
 	int									m_CreateAvatar4Idx;
 	bool								m_HasInfo;
+	bool								m_NewsShown;
 	int									m_LaunchIdx;
 	int									m_LoginIdx;
 	AuMsgDialog*						m_msgDialog;
@@ -87,6 +89,7 @@ protected slots:
 	void NewAvatarDNA3(int index);
 	void NewAvatarDNA4(int index);
 	void NewAvatarLogin(int index);
+	void NewsReceived(QNetworkReply* reply);
 	void ShowLoginMsg();
 	void TimerUpdate();
 

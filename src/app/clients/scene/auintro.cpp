@@ -7,19 +7,275 @@
 #include "auintro.h"
 //
 #include "auapp.h"
+#include "auclientglobal.h"
+#include "audialog.h"
 #include "auglobal.h"
 #include "aulogincomm.h"
 #include "AuMsgDialog.h"
 #include "dgdata.h"
 #include <QCheckBox>
+#include <QDate>
+#include <QDesktopServices>
 #include <QEventLoop>
+#include <QGridLayout>
 #include <QGroupBox>
+#include <QHBoxLayout>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLabel>
 #include <QCryptographicHash>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QPointer>
 #include <QPushButton>
+#include <QSet>
 #include <QStackedLayout>
+#include <QTimer>
 #include <QToolButton>
+#include <QUrl>
+#include <QVBoxLayout>
+#include <functional>
+
+namespace
+{
+	const char* const NEWS_FEED_PATH = "/api/whats-new";
+	const bool NEWS_FEED_ENABLED = false;
+	const int NEWS_TIMEOUT_MS = 5000;
+	const qint64 NEWS_MAX_BYTES = 64*1024;
+	const int NEWS_MAX_ITEMS = 20;
+	const int NEWS_TITLE_MAX = 160;
+	const int NEWS_ID_MAX = 200;
+
+	struct AuNewsItem
+	{
+		QString m_Id;
+		bool m_Poll;
+		QString m_Title;
+		QUrl m_Url;
+		QDate m_Created;
+	};
+
+	const int NEWS_FIRST_DAYS = 15;
+
+	QPointer<AuDialog> s_NewsDialog;
+
+	QUrl NewsFeedUrl()
+	{
+		QString master = g_Au.LoginMasterName().trimmed();
+		if(master.isEmpty())
+			return QUrl();
+		QUrl url = master.contains("://") ? QUrl(master) : QUrl(QString("https://%1").arg(master));
+		if(!url.isValid() || url.host().isEmpty())
+			return QUrl();
+		url.setPath(NEWS_FEED_PATH);
+		url.setQuery(QString());
+		url.setFragment(QString());
+		return url;
+	}
+
+	bool IsNewsUrl(const QUrl& url, const QString& allowedHost)
+	{
+		if(!url.isValid() || url.scheme() != "https" || allowedHost.isEmpty())
+			return false;
+		const QString host = url.host().toLower();
+		const QString target = allowedHost.toLower();
+		return host == target || host.endsWith("." + target);
+	}
+
+	bool ParseNews(const QByteArray& data, const QString& allowedHost, QList<AuNewsItem>& items)
+	{
+		QJsonParseError error;
+		QJsonDocument doc = QJsonDocument::fromJson(data, &error);
+		if(error.error != QJsonParseError::NoError || !doc.isObject() || !doc.object().value("items").isArray())
+			return false;
+		QJsonArray array = doc.object().value("items").toArray();
+		for(int i = 0; i < array.size() && items.size() < NEWS_MAX_ITEMS; i++)
+		{
+			QJsonObject obj = array.at(i).toObject();
+			QString kind = obj.value("kind").toString();
+			AuNewsItem item;
+			item.m_Id = obj.value("id").toString();
+			item.m_Poll = (kind == "poll");
+			item.m_Title = obj.value("title").toString().simplified().left(NEWS_TITLE_MAX);
+			item.m_Url = QUrl(obj.value("url").toString(), QUrl::StrictMode);
+			item.m_Created = QDate::fromString(obj.value("created").toString(), Qt::ISODate);
+			if(item.m_Id.isEmpty() || item.m_Id.size() > NEWS_ID_MAX || item.m_Title.isEmpty() ||
+					(kind != "roadmap" && kind != "poll") || !IsNewsUrl(item.m_Url, allowedHost))
+				continue;
+			items.append(item);
+		}
+		return true;
+	}
+
+	void PopulateUsefulSettings(QWidget* parent, QVBoxLayout* layout)
+	{
+		auto addSetting = [&](const QString& label, const QString& tip, bool checked, std::function<void(bool)> setter)
+		{
+			QCheckBox* cb = new QCheckBox(label, parent);
+			cb->setChecked(checked);
+			cb->setToolTip(tip);
+			QObject::connect(cb, &QCheckBox::toggled, cb, setter);
+			layout->addWidget(cb);
+			return cb;
+		};
+
+		addSetting(AuIntro::tr("Show FPS"),
+			AuIntro::tr("Show the in-game frames per second counter."),
+			(g_Au.m_DebugSwitches & 0x00000001) != 0,
+			[](bool on)
+			{
+				if(on)
+					g_Au.m_DebugSwitches |= 0x00000001;
+				else
+					g_Au.m_DebugSwitches &= ~0x00000001;
+				g_Au.Settings().writeEntry("Settings/ShowFPS", on);
+			});
+
+		addSetting(AuIntro::tr("Use classic loading animation"),
+			AuIntro::tr("<html>Use the classic star animation during loading and warp travel.<br>"
+				"Uncheck to use the modern tunnel animation. Wormhole travel keeps its own animation.<br>"
+				"Changes take effect immediately.</html>"),
+			g_Au.UseClassicLoadingAnimation(),
+			[](bool on) { g_Au.SetUseClassicLoadingAnimation(on); });
+
+		addSetting(AuIntro::tr("Old sidebar"),
+			AuIntro::tr("<html>Use the traditional vertical sidebar with small icons.<br>"
+				"The fading on-screen buttons are hidden and disabled while this is checked.<br>"
+				"Changes take effect immediately.</html>"),
+			g_AuClient.OldSidebar(),
+			[](bool on) { g_AuClient.SetOldSidebar(on); });
+
+		addSetting(AuIntro::tr("New Trees (Experimental)"),
+			AuIntro::tr("<html><p><b>New Trees (Experimental)</b><br>"
+				"Restart the client to apply changes.</p></html>"),
+			g_Au.Settings().readBoolEntry(AuGlobal::NewFloraKey(), false),
+			[](bool on) { g_Au.SetNewFlora(on); });
+
+		addSetting(AuIntro::tr("Enable distant building LODs"),
+			AuIntro::tr("Draw LOD'd old buildings beyond the Building View Range. Applies immediately."),
+			g_Au.LegacyBuildingLODTest(),
+			[](bool on) { g_Au.SetLegacyBuildingLODTest(on); });
+	}
+
+	void ShowNewsDialog(QWidget* parent, const QList<AuNewsItem>& items)
+	{
+		AuDialog* dlg = new AuDialog(parent);
+		s_NewsDialog = dlg;
+		dlg->setAuDlgTitle(AuIntro::tr("What's new"));
+		dlg->setAuDlgIcon(QIcon(auApp->Icon32()));
+		dlg->setWindowModality(Qt::WindowModal);
+
+		QStringList ids;
+		QGridLayout* rows = 0;
+		if(!items.isEmpty())
+		{
+			rows = new QGridLayout;
+			rows->setHorizontalSpacing(12);
+			rows->setVerticalSpacing(4);
+			for(int i = 0; i < items.size(); i++)
+			{
+				const AuNewsItem& item = items.at(i);
+				ids.append(item.m_Id);
+
+				QLabel* label = new QLabel(item.m_Poll ? AuIntro::tr("New poll: %1").arg(item.m_Title) :
+						AuIntro::tr("New on the roadmap: %1").arg(item.m_Title), dlg);
+				label->setTextFormat(Qt::PlainText);
+				label->setWordWrap(true);
+
+				QPushButton* open = new QPushButton(AuIntro::tr("Open"), dlg);
+				open->setAutoDefault(false);
+				QUrl url = item.m_Url;
+				QObject::connect(open, &QPushButton::clicked, open, [url]()
+				{
+					QDesktopServices::openUrl(url);
+				});
+
+				rows->addWidget(label, i,0);
+				rows->addWidget(open, i,1);
+			}
+			rows->setColumnStretch(0, 1);
+		}
+
+		QGroupBox* usefulSettings = new QGroupBox(AuIntro::tr("Useful settings"), dlg);
+		QVBoxLayout* usefulSettingsLay = new QVBoxLayout;
+		usefulSettingsLay->setContentsMargins(8, 8, 8, 8);
+		usefulSettingsLay->setSpacing(4);
+		PopulateUsefulSettings(usefulSettings, usefulSettingsLay);
+		usefulSettings->setLayout(usefulSettingsLay);
+
+		QCheckBox* dontShow = new QCheckBox(AuIntro::tr("Don't show me these anymore"), dlg);
+
+		QPushButton* close = new QPushButton(AuIntro::tr("Close"), dlg);
+		close->setDefault(true);
+		QObject::connect(close, SIGNAL(clicked()), dlg, SLOT(reject()));
+
+		QHBoxLayout* blay = new QHBoxLayout;
+		blay->addWidget(dontShow);
+		blay->addStretch();
+		blay->addWidget(close);
+
+		QVBoxLayout* lay = new QVBoxLayout;
+		if(rows)
+		{
+			lay->addLayout(rows);
+			lay->addSpacing(8);
+		}
+		lay->addWidget(usefulSettings);
+		lay->addSpacing(8);
+		lay->addLayout(blay);
+		lay->setMargin(12);
+		lay->setSpacing(4);
+		dlg->setAuDlgLayout(lay);
+		dlg->setMinimumWidth(460);
+
+		QObject::connect(dlg, &QDialog::finished, dlg, [dlg, dontShow, ids](int)
+		{
+			if(!ids.isEmpty())
+			{
+				QStringList seen = g_Au.Settings().readStringListEntry("/Settings/NewsSeen");
+				for(QStringList::const_iterator ii = ids.cbegin(); ii != ids.cend(); ii++)
+					if(!seen.contains(*ii))
+						seen.append(*ii);
+				g_Au.Settings().writeEntry("/Settings/NewsSeen", seen);
+			}
+			if(dontShow->isChecked())
+				g_Au.Settings().writeEntry("/Settings/ShowNews", false);
+			dlg->deleteLater();
+		});
+
+		dlg->show();
+		dlg->raise();
+		dlg->activateWindow();
+	}
+
+	void StartNewsCheck(AuIntro* owner)
+	{
+		if(!g_Au.Settings().readBoolEntry("/Settings/ShowNews", true) || s_NewsDialog)
+			return;
+
+		if(!NEWS_FEED_ENABLED)
+		{
+			ShowNewsDialog(owner, QList<AuNewsItem>());
+			return;
+		}
+
+		QUrl feedUrl = NewsFeedUrl();
+		if(!feedUrl.isValid())
+			return;
+
+		QNetworkAccessManager* net = new QNetworkAccessManager(owner);
+		QObject::connect(net, SIGNAL(finished(QNetworkReply*)), owner, SLOT(NewsReceived(QNetworkReply*)));
+		QNetworkRequest request(feedUrl);
+		request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+		request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+		QNetworkReply* reply = net->get(request);
+		QTimer::singleShot(NEWS_TIMEOUT_MS, reply, SLOT(abort()));
+	}
+}
 
 AuIntro::AuIntro(QWidget* parent) : AuIntroBase(parent)
 {
@@ -27,6 +283,7 @@ AuIntro::AuIntro(QWidget* parent) : AuIntroBase(parent)
 	//SetSplashMovie(QUrl("ShieldHits.mp4"));
 
 	m_HasInfo = false;
+	m_NewsShown = false;
 	m_msgDialog = 0;
 #if defined(INTRO_SOLO_TOO)
 	m_Solo = false;
@@ -55,7 +312,14 @@ AuIntro::AuIntro(QWidget* parent) : AuIntroBase(parent)
 	connect(m_ChooseAvatarPage, &AuIntroChooseAvatar::FirstFrameDisplayed, this, [this]()
 	{
 		if(m_Pages->currentIndex() == m_ChooseAvatarIdx && auApp->RunState() == AuApp::LoggedInInit)
+		{
 			HideWaitInfoMsg();
+			if(!m_NewsShown)
+			{
+				m_NewsShown = true;
+				StartNewsCheck(this);
+			}
+		}
 	});
 	connect(m_ChooseAvatarPage, SIGNAL(NewAvatarDNA3(int)), SLOT(NewAvatarDNA3(int)));
 	connect(m_ChooseAvatarPage, SIGNAL(NewAvatarDNA4(int)), SLOT(NewAvatarDNA4(int)));
@@ -197,6 +461,7 @@ void AuIntro::Logout()
 
 	auApp->Logout();
 	m_HasInfo = false;
+	m_NewsShown = false;
 	HideWaitInfoMsg();
 	m_LoginPage->ResetLogin();
 	LaunchLogin();
@@ -211,6 +476,54 @@ void AuIntro::SetAccountInfo()
 	// Make the avatar selection page current.
 	m_ChooseAvatarPage->SetAccountInfo();
 	m_Pages->setCurrentIndex(m_ChooseAvatarIdx);
+}
+
+void AuIntro::NewsReceived(QNetworkReply* reply)
+{
+	if(!reply)
+		return;
+
+	reply->deleteLater();
+	reply->manager()->deleteLater();
+	if(reply->error() != QNetworkReply::NoError ||
+			reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200)
+		return;
+	QByteArray data = reply->read(NEWS_MAX_BYTES + 1);
+	QList<AuNewsItem> items;
+	const QString allowedHost = reply->request().url().host();
+	if(data.size() > NEWS_MAX_BYTES || !ParseNews(data, allowedHost, items))
+		return;
+
+	QSet<QString> listed;
+	for(QList<AuNewsItem>::const_iterator ni = items.cbegin(); ni != items.cend(); ni++)
+		listed.insert(ni->m_Id);
+	QStringList seen = g_Au.Settings().readStringListEntry("/Settings/NewsSeen");
+	QStringList kept;
+	for(QStringList::const_iterator si = seen.cbegin(); si != seen.cend(); si++)
+		if(listed.contains(*si) && !kept.contains(*si))
+			kept.append(*si);
+	if(!g_Au.Settings().readBoolEntry("/Settings/NewsFirstDone", false))
+	{
+		const QDate oldest = QDate::currentDate().addDays(-NEWS_FIRST_DAYS);
+		for(QList<AuNewsItem>::const_iterator ni = items.cbegin(); ni != items.cend(); ni++)
+			if(ni->m_Created.isValid() && ni->m_Created < oldest && !kept.contains(ni->m_Id))
+				kept.append(ni->m_Id);
+		g_Au.Settings().writeEntry("/Settings/NewsFirstDone", true);
+	}
+	if(kept != seen)
+		g_Au.Settings().writeEntry("/Settings/NewsSeen", kept);
+
+	QList<AuNewsItem> fresh;
+	for(QList<AuNewsItem>::const_iterator ni = items.cbegin(); ni != items.cend(); ni++)
+		if(!kept.contains(ni->m_Id))
+			fresh.append(*ni);
+	if(fresh.isEmpty() || s_NewsDialog)
+		return;
+	if(!isVisible() || m_Pages->currentIndex() != m_ChooseAvatarIdx || auApp->RunState() != AuApp::LoggedInInit)
+		return;
+	if(!g_Au.Settings().readBoolEntry("/Settings/ShowNews", true))
+		return;
+	ShowNewsDialog(this, fresh);
 }
 
 void AuIntro::ShowWaitInfoMsg()

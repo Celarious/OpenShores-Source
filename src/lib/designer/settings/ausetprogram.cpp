@@ -156,6 +156,16 @@ AuSetProgram::AuSetProgram(QWidget *parent) : QWidget(parent)
 				"</html>"));
 	connect(clearNetCache, SIGNAL(clicked()), SLOT(ClearNetCache()));
 
+	QCheckBox* ckshownews = new QCheckBox(tr("Show new roadmap items and polls after login"), this);
+	ckshownews->setToolTip(tr("<html>"
+				"When checked, a window lists roadmap additions and polls you haven't seen yet when you reach character selection."
+				"</html>"));
+	ckshownews->setChecked(g_Au.Settings().readBoolEntry("/Settings/ShowNews", true));
+	connect(ckshownews, &QCheckBox::toggled, this, [](bool checked)
+	{
+		g_Au.Settings().writeEntry("/Settings/ShowNews", checked);
+	});
+
 	// Debug switches
 	QGroupBox* gbBits = new QGroupBox(tr("Switches"));
 	{
@@ -515,6 +525,8 @@ AuSetProgram::AuSetProgram(QWidget *parent) : QWidget(parent)
 	lay->addWidget(clearNetCache, row,2);
 	row++;
 	lay->addWidget(clearAllFiles, row,2);
+	row++;
+	lay->addWidget(ckshownews, row,2, 1,2);
 	row++;
 	lay->addWidget(gbBits, row,2);
 	row++;
