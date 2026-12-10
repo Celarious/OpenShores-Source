@@ -1670,6 +1670,7 @@ void DaSolarSystem::RenderEnvironment(const AuMatrix4x4& projection, const AuMat
 	ListSubatoms(subs);
 	if(s_SystemFarAtoms)
 	{
+		ari.re->GLSL().ClearFogLayer();
 		// Render distant objects.
 		// Far atoms are drawn with a different near clip distance, so they don't have Z collisions. Then we clear the Z buffer.
 		AuRenderLastMap renderFarLast;
@@ -1734,6 +1735,7 @@ void DaSolarSystem::RenderEnvironment(const AuMatrix4x4& projection, const AuMat
 	}
 
 	AuRenderLastMap renderLast;
+	ari.re->GLSL().ClearFogLayer();
 	if(s_SystemAtoms)
 	{
 		for(DaAtomList::const_iterator it = subs.cbegin(); it != subs.cend(); it++)
@@ -1758,6 +1760,7 @@ void DaSolarSystem::RenderEnvironment(const AuMatrix4x4& projection, const AuMat
 		RenderSc(projection, ari, rmod, sceneAtom, shadSc, shadScFog, shadScGlobe, shadScGlobeFog, shadScRingworld,
 				shadScRingworldFog, PASS_NearBlend);
 	}
+	ari.re->GLSL().ClearFogLayer();
 }
 
 void DaSolarSystem::RenderWormholes(const AuMatrix4x4& projection, const AuMatrix4x4& model, RENDERPASS pass, AuGLEffects& re,

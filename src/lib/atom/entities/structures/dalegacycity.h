@@ -336,6 +336,10 @@ public:
 		AuModelMatrixHash& matrices, const DaPerson* sceneAtom, AuRenderLastMap& last,
 		RENDERPASS pass, DaAtomList& sc, DaAtomList& scFog, DaAtomList& scGlobe,
 		DaAtomList& scGlobeFog, DaAtomList& scRing, DaAtomList& scRingFog) override;
+	void RenderLast(const AuMatrix4x4& projection, AuAtomRenderInfo& ari,
+		AuModelMatrixHash& matrices, const DaPerson* sceneAtom,
+		DaAtomList& sc, DaAtomList& scFog, DaAtomList& scGlobe,
+		DaAtomList& scGlobeFog, DaAtomList& scRing, DaAtomList& scRingFog) override;
 private:
 	using CropSelections = QHash<quint32, QPair<quint16, quint16>>;
 	CropSelections Crops() const;

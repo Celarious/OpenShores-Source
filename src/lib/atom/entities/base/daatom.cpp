@@ -7243,15 +7243,29 @@ void DaAtom::SceneRenderParameters(const DaAtom* sceneAtom, float& ambientR, flo
 	float atmDensity = sceneAtom->AtmosphereDensity();
 	if(atmDensity > 0 && sceneAtom->IsInAtmosphere())
 	{
-		// Setup atmospheric fog based on atmosphere density.
+		// Setup baseline atmospheric haze; height-layered weather fog is supplied via AuGLSL::SetFogLayer.
 		QColor colAtm = ColorOfAtmosphere();
+		float weatherFogDensity = 0.f, weatherFogTop = 0.f, weatherFogSurface = 0.f, weatherFogLocal = 0.f;
+		world->WeatherFogLayerParameters(sceneAtom, weatherFogDensity, weatherFogTop, weatherFogSurface, weatherFogLocal);
+		float fogIllum = fillum;
+		if(sealedLegacyBasement || IsInsideCapsule())
+		{
+			const DaSolarSystem* pss = mypar->FindParentSolarSystemInEnv();
+			const float starLight = pss ? pss->StarLight() : 0.2f;
+			fogIllum = starLight + sceneAtom->Illumination();
+		}
 		if(world->IsGasGiant() && sceneAtom->IsEyeUnderWater())
+		{
 			fogDensity = world->SeaFogDensity();
+			fogR = colAtm.redF() * fogIllum;
+			fogG = colAtm.greenF() * fogIllum;
+			fogB = colAtm.blueF() * fogIllum;
+		}
 		else
-			fogDensity = atmDensity/1000.f;
-		fogR = colAtm.redF() * fillum;
-		fogG = colAtm.greenF() * fillum;
-		fogB = colAtm.blueF() * fillum;
+		{
+			fogDensity = atmDensity / 1000.f;
+			DaWorld::AtmosphericFogColor(colAtm, fogIllum, weatherFogSurface, fogR, fogG, fogB);
+		}
 	}
 	else
 	{

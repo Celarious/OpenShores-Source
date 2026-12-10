@@ -177,7 +177,6 @@ vec3 computeLighting(LightSources light,
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
-uniform float							fogDensity;				// Fog density for exponential fog calculation.
 #ifndef PER_PIXEL_LIGHTING
 uniform LightSources					light;					// Light sources.
 #endif
@@ -198,6 +197,9 @@ out vec2								vertFogSnow;			// Outgoing fog density(x), snow(y)
 out vec3								vertPos;				// Vertex position in ringworld section space.
 out vec4								vertTexCoordAltVeg;		// Outgoing texture coordinate(xy), altitude(z), veg density(w)
 
+uniform vec3							fogEye;					// Eye location in object space for radial fog.
+out vec3								vertFogVec;				// Outgoing eye-to-vertex vector for radial per-fragment fog.
+
 void main()
 {
 	gl_Position = pmv * vec4(position.xyz,1);				// Calculate position using projection and model view matrices.
@@ -215,9 +217,8 @@ void main()
 
 	// Calculate fog density but save the effect for the fragment program.
 	// Fog density value is 1 for full fog, 0 for no fog.
-	float d = max(gl_Position.z, 0) * fogDensity;
-	float f = 1 / exp(d*d);
-	vertFogSnow.x = 1 - clamp(f, 0, 1);
+	vertFogSnow.x = 0.0;
+	vertFogVec = position.xyz - fogEye;
 
 	// Snow coverage is passed to the fragment shader unchanged.
 	vertFogSnow.y = position.w;

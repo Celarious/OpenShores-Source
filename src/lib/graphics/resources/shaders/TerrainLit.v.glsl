@@ -176,7 +176,6 @@ vec3 computeLighting(LightSources light,
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
-uniform float							fogDensity;				// Fog density for exponential fog calculation.
 #ifndef PER_PIXEL_LIGHTING
 uniform LightSources					light;					// Light sources.
 #endif
@@ -201,9 +200,13 @@ out vec3								vertFogSnowPave;		// Outgoing fog density(x), snow cover(y), pav
 out vec3								vertTexCoordAlt;		// Outgoing texture coordinate(xy), altitude(z)
 flat out float							vertPaveType;			// Pavement type must not be interpolated.
 
+out vec3								vertFogEyePos;			// Outgoing eye-space position for radial per-fragment fog.
+
 void main()
 {
-	gl_Position = p * mv * vec4(position.xyz,1);				// Calculate position using projection and model view matrices.
+	vec4 fogEyePos = mv * vec4(position.xyz,1);
+	gl_Position = p * fogEyePos;
+	vertFogEyePos = fogEyePos.xyz;				// Calculate position using projection and model view matrices.
 
 	vertTexCoordAlt = texCoordAltVeg.xyz;						// Pass unmodified texture coordinate to the fragment shader.
 
@@ -222,9 +225,7 @@ void main()
 
 	// Calculate fog density but save the effect for the fragment program.
 	// Fog density value is 1 for full fog, 0 for no fog.
-	float d = max(gl_Position.z, 0) * fogDensity;
-	float f = 1 / exp(d*d);
-	vertFogSnowPave.x = 1 - clamp(f, 0, 1);
+	vertFogSnowPave.x = 0.0;
 
 	// Snow coverage is passed to the fragment shader unchanged.
 	vertFogSnowPave.y = position.w;

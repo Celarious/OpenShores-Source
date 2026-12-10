@@ -220,12 +220,14 @@ out vec3								vertLitN;
 out vec4								vertColor;				// Outgoing vertex color.
 #endif
 out vec2								vertTexCoord;			// Outgoing texture coordinate(xy)
+out vec3								vertFogEyePos;			// Outgoing eye-space position for radial per-fragment fog.
 flat out float							texTileIndex;			// Texture tile index in the palette. Must not be interpolated.
 
 void main()
 {
 	// Calculate vertex position in eye space.
 	gl_Position = mv * vec4(position, 1);
+	vertFogEyePos = gl_Position.xyz;
 
 	// Calculate lighting using eye space position and normal.
 	vec4 eyeN = normalize(mv * vec4(normal, 1) - mv * vec4(0,0,0,1));	// Surface normal in eye space.

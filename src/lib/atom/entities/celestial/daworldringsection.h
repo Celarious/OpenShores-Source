@@ -1365,7 +1365,8 @@ protected:
 			const AuPoint& viewerPos, float ambientLight, float fogDensity, float fogR, float fogG, float fogB);
 
 	void RenderAtmosphere(const AuMatrix4x4& projection, const AuMatrix4x4& model, AuGLEffects& re, AuGLModelMaker& mm,
-			int viewerContext, double viewerAlt, bool clouds, float atmIllumination, float atmOpacity);
+			int viewerContext, double viewerAlt, bool clouds, float atmIllumination, float atmOpacity,
+			float fogVeilIntensity=0, float fogVeilR=0, float fogVeilG=0, float fogVeilB=0);
 
 	void RenderControlCenter(const AuMatrix4x4& projection, const AuMatrix4x4& model, AuGLEffects& re, float ambientLight,
 			float fogDensity, float fogR, float fogG, float fogB, bool isPreonPresent);

@@ -8,17 +8,23 @@
 #define AuClientFrame_H
 
 #include "audesignerframe.h"
+#include <QPointer>
 
 class AuDesignerView;
+class AuMsgDialog;
 
 class AuClientFrame : public AuDesignerFrame
 {
 	Q_OBJECT;
+	QPointer<AuMsgDialog>				m_ShaderCompileMsg;
 public:
 	AuClientFrame(QWidget *parent=0);
 	virtual ~AuClientFrame();
 
 	virtual AuDesignerView* CreateViewWidget();
+
+protected slots:
+	void HideShaderCompileMsg();
 };
 
 #endif // AuClientFrame_H

@@ -106,6 +106,7 @@ AuLocatorPos::AuLocatorPos(QWidget* parent) : QWidget(parent)
 				"</html"));
 
 	m_Weather = new QLabel(this);
+	m_Weather->setWordWrap(true);
 	m_Weather->setToolTip(tr("<html>"
 				"Weather Conditions Outside"
 				"</html"));

@@ -617,6 +617,8 @@ void DaSector::RenderEnvironment(const AuMatrix4x4& projection, const AuMatrix4x
 	if(sceneAtom->IsInAtmosphere())
 	{
 		opacity = 1.f - (sceneAtom->Illumination() * sceneAtom->AtmosphereDensity() * 4);
+		if(const DaWorld* world = sceneAtom->FindParentPlanetInEnv())
+			opacity *= 1.f - world->WeatherFogIntensity(sceneAtom);
 		if(opacity < 0)
 			opacity = 0;	
 	}

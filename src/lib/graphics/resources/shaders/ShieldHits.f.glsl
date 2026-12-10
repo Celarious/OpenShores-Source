@@ -22,6 +22,41 @@ in vec2									vertTexCoord;			// Incoming texture coordinate (xy)
 
 out vec4								fragColor;				// Outgoing fragment color.
 
+uniform vec4							fogLayerUp;				// Local up unit vector (xyz) and camera altitude MSL (w).
+uniform vec4							fogLayerParams;			// Weather fog density (x), top MSL (y), surface intensity (z).
+uniform vec3							fogLayerEye;			// Eye position in object space.
+
+float shieldFogTransmittance(vec3 eyeVec)
+{
+	if(fogLayerParams.x <= 0.0 || fogLayerParams.y <= 0.0)
+		return 1.0;
+	float dist = length(eyeVec);
+	float hTop = fogLayerParams.y;
+	float h0 = fogLayerUp.w;
+	float h1 = h0 + dot(eyeVec, fogLayerUp.xyz);
+	if(min(h0, h1) >= hTop)
+		return 1.0;
+	float dh = h1 - h0;
+	float t0 = 0.0;
+	float t1 = 1.0;
+	float ha = h0;
+	float hb = h1;
+	if(h0 > hTop)
+	{
+		t0 = (hTop - h0) / dh;
+		ha = hTop;
+	}
+	else if(h1 > hTop)
+	{
+		t1 = (hTop - h0) / dh;
+		hb = hTop;
+	}
+	float ua = 1.0 - clamp(ha / hTop, 0.0, 1.0);
+	float ub = 1.0 - clamp(hb / hTop, 0.0, 1.0);
+	float d = fogLayerParams.x * dist * max(t1 - t0, 0.0) * (0.5 * (ua + ub));
+	return exp(-d * d);
+}
+
 void main()
 {
 	vec3 colorS = color.brg * 2;
@@ -122,5 +157,6 @@ void main()
 		}
 	}
 
+	fragColor.rgb *= shieldFogTransmittance(vertPos - fogLayerEye);
 	fragColor.a = 1;
 }

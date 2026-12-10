@@ -3966,6 +3966,7 @@ void AuGLEffects::RenderShieldBubble(const AuMatrix4x4& projection, const AuMatr
 
 	glEnable(GL_BLEND);
 	glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+	glDepthMask(GL_FALSE);
 	glEnable(GL_POLYGON_OFFSET_FILL);
 
 	m_ShieldVAO.SelectGL();
@@ -3974,6 +3975,7 @@ void AuGLEffects::RenderShieldBubble(const AuMatrix4x4& projection, const AuMatr
 	if(hasShieldHits)
 	{
 		GLSL().ShieldHitsShader().Select();
+		GLSL().ShieldHitsShader().SetFogLayerLocal(model);
 		GLSL().ShieldHitsShader().SetProjectionModelView(projection * model);
 		GLSL().ShieldHitsShader().SetTexture(texShield);
 		GLSL().ShieldHitsShader().SetTextureScram(texShieldScram);
@@ -4015,6 +4017,7 @@ void AuGLEffects::RenderShieldBubble(const AuMatrix4x4& projection, const AuMatr
 	else
 	{
 		GLSL().ShieldShader().Select();
+		GLSL().ShieldShader().SetFogLayerLocal(model);
 		GLSL().ShieldShader().SetProjectionModelView(projection * model);
 		GLSL().ShieldShader().SetTexture(texShield);
 		GLSL().ShieldShader().SetTextureScram(texShieldScram);
@@ -4056,6 +4059,7 @@ void AuGLEffects::RenderShieldBubble(const AuMatrix4x4& projection, const AuMatr
 	m_ShieldVAO.DeselectGL();
 
 	glDisable(GL_POLYGON_OFFSET_FILL);
+	glDepthMask(GL_TRUE);
 	glDisable(GL_BLEND);
 }
 

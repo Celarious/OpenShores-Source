@@ -340,6 +340,8 @@ uniform vec3							glow;
 
 uniform sampler2D						texPaletteHigh;			// Palette of textures for various combinations of materials.
 uniform sampler2D						texPaletteLow;			// Palette of textures for various combinations of materials.
+uniform vec3							fogColor;				// Fog color.
+uniform float							fogDensity;				// Fog density for exponential fog calculation.
 uniform bool directTexture;
 uniform ivec3 directBuildingWindow; // Original effect, near mode, day/powered-night/unpowered-night.
 uniform vec4 distantBuildingLight;
@@ -356,9 +358,56 @@ in vec3									vertLitN;
 in vec4									vertColor;				// Incoming fragment color interpolated from the vertex color.
 #endif
 in vec2									vertTexCoord;			// Incoming texture coordinate (xy)
+in vec3									vertFogEyePos;			// Incoming eye-space position for radial per-fragment fog.
 flat in float							texTileIndex;			// Texture tile index in the palette. Must not be interpolated.
 
 out vec4								fragColor;				// Outgoing fragment color.
+
+uniform vec4							fogLayerUp;				// Local up unit vector (xyz) and camera altitude MSL (w).
+uniform vec4							fogLayerParams;			// Weather fog density (x), top MSL (y), surface intensity (z).
+
+float heightFogOpticalDepth(vec3 eyeVec, float baseDensity)
+{
+	float dist = length(eyeVec);
+	float d = dist * baseDensity;
+	if(baseDensity > 0.0 && fogLayerParams.x > 0.0 && fogLayerParams.y > 0.0)
+	{
+		float hTop = fogLayerParams.y;
+		float h0 = fogLayerUp.w;
+		float h1 = h0 + dot(eyeVec, fogLayerUp.xyz);
+		if(min(h0, h1) < hTop)
+		{
+			float dh = h1 - h0;
+			float t0 = 0.0;
+			float t1 = 1.0;
+			float ha = h0;
+			float hb = h1;
+			if(h0 > hTop)
+			{
+				t0 = (hTop - h0) / dh;
+				ha = hTop;
+			}
+			else if(h1 > hTop)
+			{
+				t1 = (hTop - h0) / dh;
+				hb = hTop;
+			}
+			float ua = 1.0 - clamp(ha / hTop, 0.0, 1.0);
+			float ub = 1.0 - clamp(hb / hTop, 0.0, 1.0);
+			d += fogLayerParams.x * dist * max(t1 - t0, 0.0) * (0.5 * (ua + ub));
+		}
+	}
+	return d;
+}
+
+vec3 applyFog(vec3 rgb)
+{
+	if(fogDensity <= 0.0)
+		return rgb;
+	float fogDist = heightFogOpticalDepth(vertFogEyePos, fogDensity);
+	float fogFactor = 1.0 - exp(-fogDist * fogDist);
+	return mix(rgb, fogColor, fogFactor);
+}
 
 void main()
 {
@@ -384,6 +433,7 @@ void main()
 			vec3 windowColor = distantBuildingWindows == 1 ? electricWindowColor : candleWindowColor;
 			fragColor.rgb = mix(fragColor.rgb, windowColor, glow);
 		}
+		fragColor.rgb = applyFog(fragColor.rgb);
 		return;
 	}
 #ifdef PER_PIXEL_LIGHTING
@@ -418,6 +468,7 @@ void main()
 			}
 		}
 		fragColor.a = 1;
+		fragColor.rgb = applyFog(fragColor.rgb);
 		return;
 	}
 
@@ -463,5 +514,5 @@ void main()
 
 	// Calculate fog effect on fragment color but do not modify the alpha using fog.
 	// Fog density value is 1 for full fog, 0 for no fog.
-	//fragColor.rgb = mix(fragColor.rgb, fogColor, vertFogSnowPave.x);
+	fragColor.rgb = applyFog(fragColor.rgb);
 }

@@ -179,7 +179,6 @@ vec3 computeLighting(LightSources light,
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
-uniform float							fogDensity;				// Fog density for exponential fog calculation.
 #ifndef PER_PIXEL_LIGHTING
 uniform LightSources					light;					// Light sources.
 #endif
@@ -201,6 +200,8 @@ out vec3								vertTexCoordFog;		// Outgoing texture coordinate (xy) and fog de
 out vec4								vertTexCoord2;			// Outgoing texture coordinate.
 out vec3								vertUp;					// Vertex 'up' vector in globe space.
 
+out vec3								vertFogEyePos;			// Outgoing eye-space position for radial per-fragment fog.
+
 void main()
 {
 	// Calculate lighting using object space position and normal.
@@ -216,7 +217,9 @@ void main()
 	vertColor = vec4(computeLighting(light, 150., position, vertUp), 1);
 #endif
 
-	gl_Position = p * mv * vec4(position,1);	// Calculate homogeneous vertex position using projection and model view matrices.
+	vec4 fogEyePos = mv * vec4(position,1);
+	gl_Position = p * fogEyePos;
+	vertFogEyePos = fogEyePos.xyz;	// Calculate homogeneous vertex position using projection and model view matrices.
 
 	vertTexCoordFog.xy = texCoord + texOffset;					// Offset texture coordinate for the fragment shader.
 	vertTexCoord2.xy = texCoord/5 + texOffset;					// Lower frequency sample.
@@ -224,7 +227,5 @@ void main()
 
 	// Calculate fog density but save the effect for the fragment program.
 	// Fog density value is 1 for full fog, 0 for no fog.
-	float d = max(gl_Position.z, 0) * fogDensity;
-	float f = 1 / exp(d*d);
-	vertTexCoordFog.z = 1 - clamp(f, 0, 1);
+	vertTexCoordFog.z = 0.0;
 }

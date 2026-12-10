@@ -108,7 +108,6 @@ vec3 computeSolarLighting(LightSources light,
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
-uniform float							fogDensity;				// Fog density for exponential fog calculation.
 uniform mat4							pmv;					// Projection model view matrix.
 uniform LightSources					light;					// Light sources.
 
@@ -118,6 +117,9 @@ in vec2									texCoord;				// Incoming texture coordinate (xy)
 
 out vec4								vertColor;				// Outgoing vertex color.
 out vec3								vertTexCoordFog;		// Outgoing texture coordinate (xy) and fog density (z).
+
+uniform vec3							fogEye;					// Eye location in object space for radial fog.
+out vec3								vertFogVec;				// Outgoing eye-to-vertex vector for radial per-fragment fog.
 
 void main()
 {
@@ -129,7 +131,6 @@ void main()
 
 	// Calculate fog density but save the effect for the fragment program.
 	// Fog density value is 1 for full fog, 0 for no fog.
-	float d = max(gl_Position.z, 0) * fogDensity;
-	float f = 1 / exp(d*d);
-	vertTexCoordFog.z = 1 - clamp(f, 0, 1);
+	vertTexCoordFog.z = 0.0;
+	vertFogVec = position - fogEye;
 }

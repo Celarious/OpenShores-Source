@@ -338,6 +338,7 @@ uniform LightSources					light;
 #endif
 
 uniform vec3							fogColor;				// Fog color
+uniform float							fogDensity;				// Fog density for exponential fog calculation.
 uniform sampler2D						tex;					// Texture.
 
 #ifdef PER_PIXEL_LIGHTING
@@ -352,6 +353,45 @@ in vec4									vertTexCoord2;			// Incoming texture coordinate.
 
 out vec4								fragColor;				// Outgoing fragment color.
 
+in vec3									vertFogEyePos;			// Incoming eye-space position for radial per-fragment fog.
+
+uniform vec4							fogLayerUp;				// Local up unit vector (xyz) and camera altitude MSL (w).
+uniform vec4							fogLayerParams;			// Weather fog density (x), top MSL (y), surface intensity (z).
+
+float heightFogOpticalDepth(vec3 eyeVec, float baseDensity)
+{
+	float dist = length(eyeVec);
+	float d = dist * baseDensity;
+	if(baseDensity > 0.0 && fogLayerParams.x > 0.0 && fogLayerParams.y > 0.0)
+	{
+		float hTop = fogLayerParams.y;
+		float h0 = fogLayerUp.w;
+		float h1 = h0 + dot(eyeVec, fogLayerUp.xyz);
+		if(min(h0, h1) < hTop)
+		{
+			float dh = h1 - h0;
+			float t0 = 0.0;
+			float t1 = 1.0;
+			float ha = h0;
+			float hb = h1;
+			if(h0 > hTop)
+			{
+				t0 = (hTop - h0) / dh;
+				ha = hTop;
+			}
+			else if(h1 > hTop)
+			{
+				t1 = (hTop - h0) / dh;
+				hb = hTop;
+			}
+			float ua = 1.0 - clamp(ha / hTop, 0.0, 1.0);
+			float ub = 1.0 - clamp(hb / hTop, 0.0, 1.0);
+			d += fogLayerParams.x * dist * max(t1 - t0, 0.0) * (0.5 * (ua + ub));
+		}
+	}
+	return d;
+}
+
 void main()
 {
 #ifdef PER_PIXEL_LIGHTING
@@ -364,5 +404,7 @@ void main()
 
 	// Calculate fog effect on fragment color that increases alpha with fog density.
 	// Fog density value is 1 for full fog, 0 for no fog.
-	fragColor = mix(fragColor, vec4(fogColor,1), vertTexCoordFog.z);
+	float fogDist = heightFogOpticalDepth(vertFogEyePos, fogDensity);
+	float fogFactor = 1.0 - exp(-fogDist * fogDist);
+	fragColor = mix(fragColor, vec4(fogColor, 1.0), fogFactor);
 }

@@ -581,6 +581,163 @@ float DaWorld::SeaFogDensity() const
 	return .0125f;
 }
 
+namespace
+{
+float WeatherFogSlotRoll(quint64 seed, qint64 slot)
+{
+	quint64 x = (seed * 0x9E3779B97F4A7C15ULL) ^ (quint64)slot;
+	x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+	x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+	x ^= (x >> 31);
+	return (float)(x >> 40) * (1.f / 16777216.f);
+}
+
+float WeatherFogSlotIntensity(quint64 seed, qint64 slot)
+{
+	const float roll = WeatherFogSlotRoll(seed, slot);
+	const float threshold = 0.84f;	// ~16% of keyframes trigger fog (~29% of time in some phase of a fog event).
+	if(roll < threshold)
+		return 0.f;
+	const float t = (roll - threshold) / (1.f - threshold);
+	return 0.45f + 0.55f * t;		// Moderate to very thick fog when an event occurs.
+}
+
+// TEMP: Remove after fog testing.
+int s_TempFogOverride = 0;
+}
+
+// TEMP: Remove after fog testing.
+void DaWorld::SetTempFogOverride(int mode)
+{
+	s_TempFogOverride = qBound(0, mode, 3);
+}
+
+// TEMP: Remove after fog testing.
+int DaWorld::TempFogOverride()
+{
+	return s_TempFogOverride;
+}
+
+float DaWorld::WeatherFogTopMSL() const
+{
+	// Cap weather fog at the highest cloud layer (MiddleClouds = 0.4 * AtmosphereHeightMSL).
+	return (float)AtmosphereHeightMSL() * 0.4f;
+}
+
+float DaWorld::WeatherFogSurfaceIntensity(float mslAtmDensity) const
+{
+	if(!HasAtmosphere() || mslAtmDensity <= 0.f || IsGasGiant() || InDesignerPreview())
+		return 0.f;
+	if(OrbitZone() == OZONE_DeepSpace)
+		return 0.f;
+
+	const float atmScale = qMin(1.f, mslAtmDensity / 0.35f);
+
+	// TEMP: Remove after fog testing.
+	if(s_TempFogOverride > 0)
+	{
+		static const float kTempIntensities[4] = {0.f, 0.25f, 0.55f, 0.95f};
+		return kTempIntensities[s_TempFogOverride] * atmScale;
+	}
+
+	// Ringworld sections share a seed via their parent star so adjacent sections transition seamlessly.
+	const quint64 seed = (BodyType() == BODY_Ringworld && !ParentId().IsNull())
+		? (quint64)ParentId().GetID()
+		: (quint64)Id().GetID();
+
+	const double periodSecs = 720.0;	// 12 real minutes per keyframe (~20-24 min single fog event).
+	const double phaseSecs = (double)WeatherFogSlotRoll(seed, 0x517CC1B727220A95LL) * periodSecs;
+	const double nowSecs = (double)g_Au.CoordinatedTime().MSecsSinceEpoch() * 0.001 + phaseSecs;
+	const double slotPos = nowSecs / periodSecs;
+	const qint64 slot0 = (qint64)floor(slotPos);
+	const float frac = (float)(slotPos - (double)slot0);
+	const float smooth = frac * frac * (3.f - 2.f * frac);
+	const float v0 = WeatherFogSlotIntensity(seed, slot0);
+	const float v1 = WeatherFogSlotIntensity(seed, slot0 + 1);
+	const float intensity = v0 + (v1 - v0) * smooth;
+
+	return intensity * atmScale;
+}
+
+void DaWorld::WeatherFogLayerParameters(const DaAtom* viewer, float& surfaceDensity, float& fogTop,
+		float& surfaceIntensity, float& localIntensity, float camAltMSL) const
+{
+	surfaceDensity = 0.f;
+	fogTop = 0.f;
+	surfaceIntensity = 0.f;
+	localIntensity = 0.f;
+	if(!viewer || !viewer->IsInAtmosphere() || viewer->IsInsideEnclosure())
+		return;
+
+	const float atmHeight = (float)AtmosphereHeightMSL();
+	fogTop = WeatherFogTopMSL();
+	if(atmHeight <= 0.f || fogTop <= 0.f)
+		return;
+
+	const float rawIntensity = WeatherFogSurfaceIntensity(MSLAtmosphereDensity());
+	if(rawIntensity <= 0.f)
+		return;
+
+	const float camAlt = (camAltMSL > -1e20f) ? camAltMSL : viewer->AltitudeMSL();
+	surfaceIntensity = rawIntensity;
+	surfaceDensity = 0.013f * rawIntensity * rawIntensity;
+	const float uCam = 1.f - qBound(0.f, camAlt / fogTop, 1.f);
+	localIntensity = surfaceIntensity * uCam;
+}
+
+float DaWorld::WeatherFogIntensity(float altitudeAGL, float altitudeMSL, float atmDensity) const
+{
+	Q_UNUSED(altitudeAGL);
+	if(!HasAtmosphere() || atmDensity <= 0.f || IsGasGiant() || InDesignerPreview())
+		return 0.f;
+	const float fogTop = WeatherFogTopMSL();
+	if(fogTop <= 0.f || altitudeMSL >= fogTop)
+		return 0.f;
+
+	const float surface = WeatherFogSurfaceIntensity(MSLAtmosphereDensity());
+	if(surface <= 0.f)
+		return 0.f;
+
+	const float uCam = 1.f - qBound(0.f, altitudeMSL / fogTop, 1.f);
+	return surface * uCam;
+}
+
+float DaWorld::WeatherFogIntensity(const DaAtom* viewer) const
+{
+	if(!viewer || !viewer->IsInAtmosphere() || viewer->IsInsideEnclosure())
+		return 0.f;
+	return WeatherFogIntensity(viewer->AltitudeAGL(), viewer->AltitudeMSL(), viewer->AtmosphereDensity());
+}
+
+// static
+float DaWorld::AtmosphericFogDensity(float atmDensity, float weatherFogIntensity)
+{
+	float density = atmDensity / 1000.f;
+	if(weatherFogIntensity > 0.f)
+		density += 0.013f * weatherFogIntensity * weatherFogIntensity;
+	return density;
+}
+
+// static
+void DaWorld::AtmosphericFogColor(const QColor& colAtm, float fillum, float weatherFogIntensity,
+		float& fogR, float& fogG, float& fogB)
+{
+	fogR = colAtm.redF() * fillum;
+	fogG = colAtm.greenF() * fillum;
+	fogB = colAtm.blueF() * fillum;
+	if(weatherFogIntensity > 0.f)
+	{
+		fogR = qBound(0.f, fogR, 1.f);
+		fogG = qBound(0.f, fogG, 1.f);
+		fogB = qBound(0.f, fogB, 1.f);
+		const float luma = 0.299f * fogR + 0.587f * fogG + 0.114f * fogB;
+		const float desat = 0.25f * weatherFogIntensity;
+		fogR += (luma - fogR) * desat;
+		fogG += (luma - fogG) * desat;
+		fogB += (luma - fogB) * desat;
+	}
+}
+
 void DaWorld::ListTroopsInCity(const AuId& cityId, quint32 empireId, DaAtomList& troopsInCity) const
 {
 	if(!HasSubatoms())

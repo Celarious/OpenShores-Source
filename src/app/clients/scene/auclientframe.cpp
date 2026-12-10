@@ -9,6 +9,7 @@
 #include "auapp.h"
 #include "auclientview.h"
 #include "auintro.h"
+#include "AuMsgDialog.h"
 
 AuClientFrame::AuClientFrame(QWidget *parent) : AuDesignerFrame(parent)
 {
@@ -41,6 +42,15 @@ AuDesignerView* AuClientFrame::CreateViewWidget()
 	connect(view, SIGNAL(ToggleScreenReady()), SLOT(ToggleFullScreen()), Qt::QueuedConnection);
 	connect(view, SIGNAL(DesignerSelectionChanged()), SLOT(DesignerEnableControls()));
 	connect(view, SIGNAL(DesignerPreviewChanged()), SLOT(DesignerEnableControls()));
+	connect(view, SIGNAL(GLInitialized()), SLOT(HideShaderCompileMsg()), Qt::QueuedConnection);
+
+	// Show shader compilation notice before attaching the GL view triggers initializeGL().
+	if(!m_ShaderCompileMsg)
+		m_ShaderCompileMsg = new AuMsgDialog(this);
+	m_ShaderCompileMsg->SetMessage(0, tr("Compiling Shaders"));
+	m_ShaderCompileMsg->show();
+	m_ShaderCompileMsg->repaint();
+	auApp->processEvents(QEventLoop::ExcludeUserInputEvents);
 
 	// Replace the splash screen with the game UI.
 	setCentralWidget(view);
@@ -52,5 +62,15 @@ AuDesignerView* AuClientFrame::CreateViewWidget()
 		m_Intro = 0;
 	}
 	return view;
+}
+
+void AuClientFrame::HideShaderCompileMsg()
+{
+	if(m_ShaderCompileMsg)
+	{
+		m_ShaderCompileMsg->hide();
+		m_ShaderCompileMsg->deleteLater();
+		m_ShaderCompileMsg = 0;
+	}
 }
 

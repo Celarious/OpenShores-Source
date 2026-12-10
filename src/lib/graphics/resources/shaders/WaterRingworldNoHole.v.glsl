@@ -197,7 +197,6 @@ vec3 computeLighting(LightSources light,
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
-uniform float							fogDensity;				// Fog density for exponential fog calculation.
 uniform LightSources					light;					// Light sources.
 uniform mat4							p;						// Projection matrix.
 uniform mat4							mv;						// Model view matrix.
@@ -246,6 +245,8 @@ float sunShadowMapsOf(bool enabled, vec3 sunPosition, vec3 P)
 }
 #endif
 
+out vec3								vertFogEyePos;			// Outgoing eye-space position for radial per-fragment fog.
+
 void main()
 {
 	// Calculate lighting using object space position and normal.
@@ -259,7 +260,9 @@ void main()
 #endif
 	lightColor = computeLighting(light, 100., position, normal);
 
-	gl_Position = p * mv * vec4(position,1);	// Calculate homogeneous vertex position using projection and model view matrices.
+	vec4 fogEyePos = mv * vec4(position,1);
+	gl_Position = p * fogEyePos;
+	vertFogEyePos = fogEyePos.xyz;	// Calculate homogeneous vertex position using projection and model view matrices.
 
 	vertTexCoordFog.xy = texCoord + texOffset;					// Offset texture coordinate for the fragment shader.
 	vertTexCoord2 = texCoord/5 + texOffset;						// Lower frequency sample.
@@ -267,9 +270,7 @@ void main()
 
 	// Calculate fog density but save the effect for the fragment program.
 	// Fog density value is 1 for full fog, 0 for no fog.
-	float d = max(gl_Position.z, 0) * fogDensity;
-	float f = 1 / exp(d*d);
-	vertTexCoordFog.z = 1 - clamp(f, 0, 1);
+	vertTexCoordFog.z = 0.0;
 
 	// Vertex location relative to the ringworld section is used to clip away the fragments near the viewer.
 	vertPos = position;

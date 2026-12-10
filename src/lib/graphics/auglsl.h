@@ -720,6 +720,12 @@ private:
 	unsigned int						m_SunShadowMapSerial;
 	int									m_SunShadowMapLocalOn;
 
+	GLint								m_fogLayerUp;
+	GLint								m_fogLayerParams;
+	GLint								m_fogLayerEye;
+	bool								m_FogLayerLooked;
+	unsigned int						m_FogLayerSerial;
+
 public:
 	AuGLSLProgram();
 	virtual ~AuGLSLProgram();
@@ -735,9 +741,12 @@ public:
 		m_SunShadowMapLooked = false;
 		m_SunShadowMapSerial = 0;
 		m_SunShadowMapLocalOn = -1;
+		m_FogLayerLooked = false;
+		m_FogLayerSerial = 0;
 	}
 
 	void SetShadowBodiesLocal(const AuMatrix4x4& model);
+	void SetFogLayerLocal(const AuMatrix4x4& model);
 
 	void DeleteProgram();
 
@@ -778,6 +787,7 @@ protected:
 	void SendSunShadowMapLocal(const AuMatrix4x4& model);
 	void SendLightShadowMaps();
 	void SendLightShadowMapsLocal(const AuMatrix4x4& model);
+	void SendFogLayer();
 
 	void DumpProgramInfoLog() const;
 
@@ -1701,6 +1711,7 @@ class AUGL_DLL AuGLSLNearGlobeFog : public AuGLSLProgram
 private:
 	GLint								m_fogColor;				// Location of 'fogColor' uniform variable.
 	GLint								m_fogDensity;			// Location of 'fogDensity' uniform variable.
+	GLint								m_fogEye;				// Location of fogEye uniform variable.
 	GLint								m_OldTexture0;			// Previous texture binding for restore upon deselect.
 	GLint								m_pmv;					// Location of 'pmv' uniform variable.
 	GLint								m_tex;					// Location of 'tex' uniform variable.
@@ -1723,6 +1734,7 @@ public:
 	{
 		m_fogColor = -1;
 		m_fogDensity = -1;
+		m_fogEye = -1;
 		m_OldTexture0 = 0;
 		m_pmv = -1;
 		m_tex = -1;
@@ -1776,6 +1788,8 @@ public:
 	inline void SetEyeLocation(float x, float y, float z) const
 	{
 		m_GLf->glUniform3f(m_eyeLocation, x,y,z);
+		if(m_fogEye >= 0)
+			m_GLf->glUniform3f(m_fogEye, x, y, z);
 	}
 
 	// 'density' is fog density for GL_EXP fog computation.
@@ -1833,6 +1847,7 @@ class AUGL_DLL AuGLSLNearRingworldFog : public AuGLSLProgram
 private:
 	GLint								m_fogColor;				// Location of 'fogColor' uniform variable.
 	GLint								m_fogDensity;			// Location of 'fogDensity' uniform variable.
+	GLint								m_fogEye;				// Location of fogEye uniform variable.
 	GLint								m_OldTexture0;			// Previous texture binding for restore upon deselect.
 	GLint								m_pmv;					// Location of 'pmv' uniform variable.
 	GLint								m_tex;					// Location of 'tex' uniform variable.
@@ -1859,6 +1874,7 @@ public:
 	{
 		m_fogColor = -1;
 		m_fogDensity = -1;
+		m_fogEye = -1;
 		m_OldTexture0 = 0;
 		m_pmv = -1;
 		m_tex = -1;
@@ -1916,6 +1932,8 @@ public:
 	inline void SetEyeLocation(float x, float y, float z) const
 	{
 		m_GLf->glUniform3f(m_eyeLocation, x,y,z);
+		if(m_fogEye >= 0)
+			m_GLf->glUniform3f(m_fogEye, x, y, z);
 	}
 
 	// 'density' is fog density for GL_EXP fog computation.
@@ -2086,6 +2104,7 @@ class AUGL_DLL AuGLSLNearGlobeLavaFog : public AuGLSLProgram
 private:
 	GLint								m_fogColor;				// Location of 'fogColor' uniform variable.
 	GLint								m_fogDensity;			// Location of 'fogDensity' uniform variable.
+	GLint								m_fogEye;				// Location of fogEye uniform variable.
 	GLint								m_OldTexture0;			// Previous texture binding for restore upon deselect.
 	GLint								m_pmv;					// Location of 'pmv' uniform variable.
 	GLint								m_tex;					// Location of 'tex' uniform variable.
@@ -2108,6 +2127,7 @@ public:
 	{
 		m_fogColor = -1;
 		m_fogDensity = -1;
+		m_fogEye = -1;
 		m_OldTexture0 = 0;
 		m_pmv = -1;
 		m_tex = -1;
@@ -2161,6 +2181,8 @@ public:
 	inline void SetEyeLocation(float x, float y, float z) const
 	{
 		m_GLf->glUniform3f(m_eyeLocation, x,y,z);
+		if(m_fogEye >= 0)
+			m_GLf->glUniform3f(m_fogEye, x, y, z);
 	}
 
 	// 'density' is fog density for GL_EXP fog computation.
@@ -2340,6 +2362,7 @@ class AUGL_DLL AuGLSLNearRingworldGlowFog : public AuGLSLProgram
 private:
 	GLint								m_fogColor;				// Location of 'fogColor' uniform variable.
 	GLint								m_fogDensity;			// Location of 'fogDensity' uniform variable.
+	GLint								m_fogEye;				// Location of fogEye uniform variable.
 	GLint								m_OldTexture0;			// Previous texture binding for restore upon deselect.
 	GLint								m_pmv;					// Location of 'pmv' uniform variable.
 	GLint								m_tex;					// Location of 'tex' uniform variable.
@@ -2366,6 +2389,7 @@ public:
 	{
 		m_fogColor = -1;
 		m_fogDensity = -1;
+		m_fogEye = -1;
 		m_OldTexture0 = 0;
 		m_pmv = -1;
 		m_tex = -1;
@@ -2423,6 +2447,8 @@ public:
 	inline void SetEyeLocation(float x, float y, float z) const
 	{
 		m_GLf->glUniform3f(m_eyeLocation, x,y,z);
+		if(m_fogEye >= 0)
+			m_GLf->glUniform3f(m_fogEye, x, y, z);
 	}
 
 	// 'density' is fog density for GL_EXP fog computation.
@@ -2899,6 +2925,7 @@ private:
 	GLint								m_clipUp;				// Location of 'clipUp' uniform variable.
 	GLint								m_fogColor;				// Location of 'fogColor' uniform variable.
 	GLint								m_fogDensity;			// Location of 'fogDensity' uniform variable.
+	GLint								m_fogEye;				// Location of fogEye uniform variable.
 	GLint								m_OldLookup;			// Previous texture binding for restore upon deselect.
 	GLint								m_OldNoise;				// Previous texture binding for restore upon deselect.
 	GLint								m_OldSnow;				// Previous texture binding for restore upon deselect.
@@ -2929,6 +2956,7 @@ public:
 		m_clipUp = -1;
 		m_fogColor = -1;
 		m_fogDensity = -1;
+		m_fogEye = -1;
 		m_OldLookup = -1;
 		m_OldNoise = -1;
 		m_OldSnow = -1;
@@ -3056,6 +3084,12 @@ public:
 		m_GLf->glUniform1f(m_fogDensity, density * d_FogDensityFactor);
 	}
 
+	inline void SetFogEye(const AuPoint& eye) const
+	{
+		if(m_fogEye >= 0)
+			m_GLf->glUniform3f(m_fogEye, eye.x, eye.y, eye.z);
+	}
+
 	inline void SetNoiseTexture(GLuint texName) const
 	{
 		m_GLf->glUniform1i(m_texNoise, 1);								// Configure uniform 'texNoise' for texture unit 1.
@@ -3121,6 +3155,7 @@ private:
 	GLint								m_clipUp;				// Location of 'clipUp' uniform variable.
 	GLint								m_fogColor;				// Location of 'fogColor' uniform variable.
 	GLint								m_fogDensity;			// Location of 'fogDensity' uniform variable.
+	GLint								m_fogEye;				// Location of fogEye uniform variable.
 	GLint								m_OldGrass;				// Previous texture binding for restore upon deselect.
 	GLint								m_OldLookup;			// Previous texture binding for restore upon deselect.
 	GLint								m_OldNoise;				// Previous texture binding for restore upon deselect.
@@ -3153,6 +3188,7 @@ public:
 		m_clipUp = -1;
 		m_fogColor = -1;
 		m_fogDensity = -1;
+		m_fogEye = -1;
 		m_OldLookup = -1;
 		m_OldNoise = -1;
 		m_OldSnow = -1;
@@ -3292,6 +3328,12 @@ public:
 		m_GLf->glUniform1f(m_fogDensity, density * d_FogDensityFactor);
 	}
 
+	inline void SetFogEye(const AuPoint& eye) const
+	{
+		if(m_fogEye >= 0)
+			m_GLf->glUniform3f(m_fogEye, eye.x, eye.y, eye.z);
+	}
+
 	inline void SetGrassTexture(GLuint texName) const
 	{
 		GLuint texUnit = 3;
@@ -3366,6 +3408,7 @@ private:
 	GLint								m_clipDist;				// Location of 'clipDist' uniform variable.
 	GLint								m_fogColor;				// Location of 'fogColor' uniform variable.
 	GLint								m_fogDensity;			// Location of 'fogDensity' uniform variable.
+	GLint								m_fogEye;				// Location of fogEye uniform variable.
 	GLint								m_OldGrass;				// Previous texture binding for restore upon deselect.
 	GLint								m_OldLookup;			// Previous texture binding for restore upon deselect.
 	GLint								m_OldNoise;				// Previous texture binding for restore upon deselect.
@@ -3402,6 +3445,7 @@ public:
 		m_clipDist = -1;
 		m_fogColor = -1;
 		m_fogDensity = -1;
+		m_fogEye = -1;
 		m_OldLookup = -1;
 		m_OldNoise = -1;
 		m_OldSnow = -1;
@@ -3543,6 +3587,12 @@ public:
 			b = d_FogColorMax;
 		m_GLf->glUniform3f(m_fogColor, r, g, b);
 		m_GLf->glUniform1f(m_fogDensity, density * d_FogDensityFactor);
+	}
+
+	inline void SetFogEye(const AuPoint& eye) const
+	{
+		if(m_fogEye >= 0)
+			m_GLf->glUniform3f(m_fogEye, eye.x, eye.y, eye.z);
 	}
 
 	inline void SetGrassTexture(GLuint texName) const
@@ -4746,6 +4796,7 @@ private:
 	GLint								m_atmAlpha;				// Location of 'atmAlpha' uniform variable.
 	GLint								m_atmColor;				// Location of 'atmColor' uniform variable.
 	GLint								m_atmRadius;			// Location of 'atmRadius' uniform variable.
+	GLint								m_fogVeil;				// Location of 'fogVeil' uniform variable.
 	GLint								m_pmv;					// Location of 'pmv' uniform variable.
 
 	//--------------------
@@ -4764,6 +4815,7 @@ public:
 		m_atmAlpha = -1;
 		m_atmColor = -1;
 		m_atmRadius = -1;
+		m_fogVeil = -1;
 		m_pmv = -1;
 
 		// Lighting parameters
@@ -4780,6 +4832,12 @@ public:
 	void SetScattering(const AuPoint& eye, float density) const
 	{
 		m_GLf->glUniform4f(GetUniformLoc("scatterEye"), eye.x, eye.y, eye.z, density);
+	}
+
+	inline void SetFogVeil(float r, float g, float b, float intensity) const
+	{
+		if(m_fogVeil >= 0)
+			m_GLf->glUniform4f(m_fogVeil, r, g, b, intensity);
 	}
 
 	// Loads and compiles all shaders. Links the shader program. Resolves attribute locations.
@@ -4837,6 +4895,8 @@ private:
 	GLint								m_atmAlpha;				// Location of 'atmAlpha' uniform variable.
 	GLint								m_atmAltMSL;			// Location of 'atmAltMSL' uniform variable.
 	GLint								m_atmColor;				// Location of 'atmColor' uniform variable.
+	GLint								m_fogEye;				// Location of 'fogEye' uniform variable.
+	GLint								m_fogVeil;				// Location of 'fogVeil' uniform variable.
 	GLint								m_pmv;					// Location of 'pmv' uniform variable.
 
 	//--------------------
@@ -4859,6 +4919,8 @@ public:
 		m_atmAlpha = -1;
 		m_atmAltMSL = -1;
 		m_atmColor = -1;
+		m_fogEye = -1;
+		m_fogVeil = -1;
 		m_pmv = -1;
 
 		// Lighting parameters
@@ -4898,6 +4960,14 @@ public:
 	inline void SetAtmosphereColor(const QColor& color) const
 	{
 		m_GLf->glUniform4f(m_atmColor, color.redF(), color.greenF(), color.blueF(), color.alphaF());
+	}
+
+	inline void SetFogVeil(const AuPoint& eye, float r, float g, float b, float intensity) const
+	{
+		if(m_fogEye >= 0)
+			m_GLf->glUniform3f(m_fogEye, eye.x, eye.y, eye.z);
+		if(m_fogVeil >= 0)
+			m_GLf->glUniform4f(m_fogVeil, r, g, b, intensity);
 	}
 
 	// This shader program must be selected into the current OpenGL context before calling this function.
@@ -8593,6 +8663,7 @@ class AUGL_DLL AuGLSLRingworldHullFog : public AuGLSLProgram
 private:
 	GLint								m_fogColor;				// Location of 'fogColor' uniform variable.
 	GLint								m_fogDensity;			// Location of 'fogDensity' uniform variable.
+	GLint								m_fogEye;				// Location of fogEye uniform variable.
 	GLint								m_OldTexture0;			// Previous texture binding for restore upon deselect.
 	GLint								m_pmv;					// Location of 'pmv' uniform variable.
 	GLint								m_tex;					// Location of 'tex' uniform variable.
@@ -8618,6 +8689,7 @@ public:
 	{
 		m_fogColor = -1;
 		m_fogDensity = -1;
+		m_fogEye = -1;
 		m_OldTexture0 = 0;
 		m_pmv = -1;
 		m_tex = -1;
@@ -8688,6 +8760,12 @@ public:
 			b = d_FogColorMax;
 		m_GLf->glUniform3f(m_fogColor, r, g, b);
 		m_GLf->glUniform1f(m_fogDensity, density * d_FogDensityFactor);
+	}
+
+	inline void SetFogEye(const AuPoint& eye) const
+	{
+		if(m_fogEye >= 0)
+			m_GLf->glUniform3f(m_fogEye, eye.x, eye.y, eye.z);
 	}
 
 	// This shader program must be selected into the current OpenGL context before calling this function.
@@ -10858,6 +10936,8 @@ class AUGL_DLL AuGLSLModelTexColor : public AuGLSLProgram
 
 private:
 	GLint								m_color;				// Location of 'color' uniform variable.
+	GLint								m_fogColor;				// Location of 'fogColor' uniform variable.
+	GLint								m_fogDensity;			// Location of 'fogDensity' uniform variable.
 	GLint								m_glow;					// Location of 'glow' lighting uniform variable.
 	GLint								m_mv;					// Location of 'mv' uniform variable.
 	GLint								m_OldTexture0;			// Previous texture binding for restore upon deselect.
@@ -10898,6 +10978,8 @@ public:
 	AuGLSLModelTexColor()
 	{
 		m_color = -1;
+		m_fogColor = -1;
+		m_fogDensity = -1;
 		m_ColorValid = false;
 		m_ColR = 0;
 		m_ColG = 0;
@@ -10975,6 +11057,26 @@ public:
 	virtual QString Name() const
 	{
 		return QString("Model Tex Color");
+	}
+
+	inline void SetFog(float density, float r, float g, float b) const
+	{
+		if(r < 0)
+			r = 0;
+		else if(r > d_FogColorMax)
+			r = d_FogColorMax;
+		if(g < 0)
+			g = 0;
+		else if(g > d_FogColorMax)
+			g = d_FogColorMax;
+		if(b < 0)
+			b = 0;
+		else if(b > d_FogColorMax)
+			b = d_FogColorMax;
+		if(m_fogDensity >= 0)
+			m_GLf->glUniform1f(m_fogDensity, density * d_FogDensityFactor);
+		if(m_fogColor >= 0)
+			m_GLf->glUniform3f(m_fogColor, r, g, b);
 	}
 
 	virtual void Select(const AuMatrix4x4& projection, const AuGLEffects& re);
@@ -23156,6 +23258,12 @@ private:
 	float								m_ShadowBodies[4*MAX_SHADOW_BODIES];
 	int									m_ShadowBodyCount;
 	unsigned int						m_ShadowBodySerial;
+	AuPoint								m_FogLayerUpEye;
+	float								m_FogLayerCamAlt;
+	float								m_FogLayerDensity;
+	float								m_FogLayerTop;
+	float								m_FogLayerIntensity;
+	unsigned int						m_FogLayerSerial;
 
 	GLuint								m_SunShadowFramebuffer;
 	GLuint								m_SunShadowTexture;
@@ -23334,6 +23442,39 @@ public:
 	inline unsigned int ShadowBodySerial() const
 	{
 		return m_ShadowBodySerial;
+	}
+
+	void SetFogLayer(const AuPoint& upEye, float camAlt, float weatherFogDensity, float fogTop, float weatherFogIntensity);
+	void ClearFogLayer();
+
+	inline const AuPoint& FogLayerUpEye() const
+	{
+		return m_FogLayerUpEye;
+	}
+
+	inline float FogLayerCamAlt() const
+	{
+		return m_FogLayerCamAlt;
+	}
+
+	inline float FogLayerDensity() const
+	{
+		return m_FogLayerDensity;
+	}
+
+	inline float FogLayerTop() const
+	{
+		return m_FogLayerTop;
+	}
+
+	inline float FogLayerIntensity() const
+	{
+		return m_FogLayerIntensity;
+	}
+
+	inline unsigned int FogLayerSerial() const
+	{
+		return m_FogLayerSerial;
 	}
 
 	bool BeginSunShadowMap(int size, int suns);

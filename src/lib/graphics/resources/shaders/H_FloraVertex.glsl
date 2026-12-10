@@ -19,6 +19,43 @@ flat out vec3 vertGlow, vertCityLight;
 out vec4 vertColor;
 #endif
 
+uniform vec4							fogLayerUp;				// Local up unit vector (xyz) and camera altitude MSL (w).
+uniform vec4							fogLayerParams;			// Weather fog density (x), top MSL (y), surface intensity (z).
+
+float heightFogOpticalDepth(vec3 eyeVec, float baseDensity)
+{
+	float dist = length(eyeVec);
+	float d = dist * baseDensity;
+	if(baseDensity > 0.0 && fogLayerParams.x > 0.0 && fogLayerParams.y > 0.0)
+	{
+		float hTop = fogLayerParams.y;
+		float h0 = fogLayerUp.w;
+		float h1 = h0 + dot(eyeVec, fogLayerUp.xyz);
+		if(min(h0, h1) < hTop)
+		{
+			float dh = h1 - h0;
+			float t0 = 0.0;
+			float t1 = 1.0;
+			float ha = h0;
+			float hb = h1;
+			if(h0 > hTop)
+			{
+				t0 = (hTop - h0) / dh;
+				ha = hTop;
+			}
+			else if(h1 > hTop)
+			{
+				t1 = (hTop - h0) / dh;
+				hb = hTop;
+			}
+			float ua = 1.0 - clamp(ha / hTop, 0.0, 1.0);
+			float ub = 1.0 - clamp(hb / hTop, 0.0, 1.0);
+			d += fogLayerParams.x * dist * max(t1 - t0, 0.0) * (0.5 * (ua + ub));
+		}
+	}
+	return d;
+}
+
 void main()
 {
 	mat4 placement = plantM;
@@ -58,6 +95,6 @@ void main()
 #endif
 	gl_Position = p * eyeP;
 	vertTexCoordFog.xy = texCoordMovement.xy;
-	float d = max(gl_Position.z, 0.) * fogDensity;
-	vertTexCoordFog.z = 1. - clamp(1. / exp(d*d), 0., 1.);
+	float d = heightFogOpticalDepth(eyeP.xyz, fogDensity);
+	vertTexCoordFog.z = 1.0 - exp(-d * d);
 }

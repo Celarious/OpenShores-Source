@@ -5977,9 +5977,18 @@ void DaLegacyCity::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtom
 	{
 		RenderCity(projection, ari, matrices, sceneAtom, false);
 		RenderAirportNavBeacon(projection, ari, matrices, sceneAtom);
-		RenderDefenseShields(projection, ari, matrices, sceneAtom);
 		RenderBuildingFires(projection, ari, matrices);
+		last.Insert(matrices, this);
 	}
+}
+
+void DaLegacyCity::RenderLast(const AuMatrix4x4& projection, AuAtomRenderInfo& ari,
+	AuModelMatrixHash& matrices, const DaPerson* sceneAtom,
+	DaAtomList& sc, DaAtomList& scFog, DaAtomList& scGlobe,
+	DaAtomList& scGlobeFog, DaAtomList& scRing, DaAtomList& scRingFog)
+{
+	DaAtom::RenderLast(projection, ari, matrices, sceneAtom, sc, scFog, scGlobe, scGlobeFog, scRing, scRingFog);
+	RenderDefenseShields(projection, ari, matrices, sceneAtom);
 }
 
 void DaLegacyCity::RenderBuildingFires(const AuMatrix4x4& projection, AuAtomRenderInfo& ari,
@@ -6226,6 +6235,7 @@ void DaLegacyCity::RenderCity(const AuMatrix4x4& projection, AuAtomRenderInfo& a
 	world->SceneRenderParameters(sceneAtom, ambientR, ambientG, ambientB, fogDensity,
 		fogR, fogG, fogB, ari.IsViewTopDown(), sunsBlocked);
 	shader.SetAmbientLight(ambientR, ambientG, ambientB);
+	shader.SetFog(fogDensity, fogR, fogG, fogB);
 	const AuMatrix4x4 worldModel = model->Matrix() * Transform().Inverse();
 	const AuViewFrustum worldFrustum(projection * worldModel);
 	struct BuildingView
@@ -6327,6 +6337,8 @@ void DaLegacyCity::RenderCity(const AuMatrix4x4& projection, AuAtomRenderInfo& a
 		float red = ambientR, green = ambientG, blue = ambientB;
 		if(draw.sealedBasement) BuildingInteriorAmbient(powered, red, green, blue);
 		shader.SetAmbientLight(red, green, blue);
+		if(draw.sealedBasement) shader.SetFog(0, 0, 0, 0);
+		else shader.SetFog(fogDensity, fogR, fogG, fogB);
 		for(int sun = 0; sun < MAX_SUNS; ++sun)
 		{
 			const AuGLSun& light = ari.re->Sun(sun);
@@ -6365,6 +6377,7 @@ void DaLegacyCity::RenderCity(const AuMatrix4x4& projection, AuAtomRenderInfo& a
 	}
 	if(hasDistant)
 	{
+		shader.SetFog(fogDensity, fogR, fogG, fogB);
 		AuPoint distantSun(0, 0, 0);
 		const AuPoint cityCenter = worldModel.Project(Transform().Translation());
 		const AuPoint up = worldModel.ProjectVector(-world->GravityDir(Transform().Translation()));

@@ -2191,6 +2191,7 @@ void AuDesignerView::InitializeSceneInterface(bool legacyDesigner)
 		m_SceneContext = SCENE_Designer;
 	m_InputModeChanged.start();
 	CreateViewButtons(legacyDesigner);
+	emit GLInitialized();
 }
 
 void AuDesignerView::ShowViewButtonTip()

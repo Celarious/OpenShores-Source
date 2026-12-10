@@ -115,6 +115,7 @@ vec4 computeSolarLighting(LightSources light,
 uniform float							atmAlpha;				// Atmosphere minimum alpha factor
 uniform vec4							atmColor;				// Atmosphere color.
 uniform float							atmAltMSL;				// Altitude of atmosphere above sea level.
+uniform vec3							fogEye;					// Camera position in ring section space.
 uniform LightSources					light;					// Light sources.
 uniform mat4							pmv;					// Projection model view matrix.
 
@@ -122,12 +123,16 @@ in vec3									position;				// Incoming vertex location.
 in vec3									normal;					// Incoming vertex normal.
 
 out vec4								vertColor;				// Outgoing vertex color.
+out vec3								viewRay;				// Vector from eye to atmosphere shell vertex.
+out vec3								upDir;					// Local up direction at atmosphere shell vertex.
 
 void main()
 {
 	// Calculate lighting using object space position and normal.
 	// The model has its vertices at sea level.
 	vec3 posAlt = position + normal * atmAltMSL;
+	viewRay = posAlt - fogEye;
+	upDir = normal;
 	vertColor = computeSolarLighting(light, posAlt, normal, atmColor, atmAlpha);
 
 	// Calculate homogeneous vertex position using projection and model view matrices.

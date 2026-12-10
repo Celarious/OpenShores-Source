@@ -1790,6 +1790,7 @@ public:
 
 signals:
 	void ChatReleased();	// emitted when keyboard grab released for chat
+	void GLInitialized();	// emitted after initializeGL completes (including shader compilation)
 
 	void DesignerAnchorChanged(QString);
 

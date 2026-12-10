@@ -138,7 +138,11 @@ public:
 			for(int pos = start; pos < end;)
 			{
 				const DrawRange& draw = ranges.at(range);
-				if(range == firstBlended) re.glEnable(GL_BLEND);
+				if(range == firstBlended)
+				{
+					re.glEnable(GL_BLEND);
+					if(colorPass) re.glDepthMask(GL_FALSE);
+				}
 				if(texture != draw.texture)
 				{
 					texture = draw.texture;
@@ -155,7 +159,11 @@ public:
 			start = end;
 		}
 		shader.SetInstanceBase(-1);
-		if(!m_Blended.isEmpty()) re.glDisable(GL_BLEND);
+		if(!m_Blended.isEmpty())
+		{
+			if(colorPass) re.glDepthMask(GL_TRUE);
+			re.glDisable(GL_BLEND);
+		}
 	}
 };
 
@@ -14374,15 +14382,22 @@ void DaWorldLL::SceneRenderParameters(const DaAtom* sceneAtom, float& ambientR, 
 	float atmDensity = sceneAtom->AtmosphereDensity();
 	if(atmDensity > 0 && sceneAtom->IsInAtmosphere())
 	{
-		// Setup atmospheric fog based on atmosphere density.
-		QColor colAtm = DaWorld::AtmosphereColor();
+		// Setup baseline atmospheric haze; height-layered weather fog is supplied via AuGLSL::SetFogLayer.
+		QColor colAtm = sceneAtom->ColorOfAtmosphere();
+		float weatherFogDensity = 0.f, weatherFogTop = 0.f, weatherFogSurface = 0.f, weatherFogLocal = 0.f;
+		WeatherFogLayerParameters(sceneAtom, weatherFogDensity, weatherFogTop, weatherFogSurface, weatherFogLocal);
 		if(IsGasGiant() && sceneAtom->IsEyeUnderWater())
+		{
 			fogDensity = SeaFogDensity();
+			fogR = colAtm.redF() * fillum;
+			fogG = colAtm.greenF() * fillum;
+			fogB = colAtm.blueF() * fillum;
+		}
 		else
-			fogDensity = atmDensity/1000.f;
-		fogR = colAtm.redF() * fillum;
-		fogG = colAtm.greenF() * fillum;
-		fogB = colAtm.blueF() * fillum;
+		{
+			fogDensity = atmDensity / 1000.f;
+			DaWorld::AtmosphericFogColor(colAtm, fillum, weatherFogSurface, fogR, fogG, fogB);
+		}
 	}
 	else
 	{

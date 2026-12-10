@@ -8050,6 +8050,8 @@ void DaWorldGasGiant::RenderAtGlobe(const AuMatrix4x4& projection, const AuMatri
 		ari.re->GLSL().GlobeLitFloraShader().SetTerrainLookup(m_AtGlobe.m_TexLookup);
 		ari.re->GLSL().GlobeLitFloraShader().SetAltitudeNoiseFactor(m_AtGlobe.AltNoiseFactor(AltitudeIncrement()/3));
 		ari.re->GLSL().GlobeLitFloraShader().SetFog(fogDensity, fogR, fogG, fogB);
+		ari.re->GLSL().GlobeLitFloraShader().SetFogEye(model.UnProject(0, 0, 0));
+		ari.re->GLSL().GlobeLitFloraShader().SetFogLayerLocal(model);
 		ari.re->GLSL().GlobeLitFloraShader().SetClip(clipCos, clipUp.x, clipUp.y, clipUp.z);
 
 		// Ambient light
@@ -8090,6 +8092,8 @@ void DaWorldGasGiant::RenderAtGlobe(const AuMatrix4x4& projection, const AuMatri
 		ari.re->GLSL().GlobeLitShader().SetTerrainLookup(m_AtGlobe.m_TexLookup);
 		ari.re->GLSL().GlobeLitShader().SetAltitudeNoiseFactor(m_AtGlobe.AltNoiseFactor(AltitudeIncrement()/3));
 		ari.re->GLSL().GlobeLitShader().SetFog(fogDensity, fogR, fogG, fogB);
+		ari.re->GLSL().GlobeLitShader().SetFogEye(model.UnProject(0, 0, 0));
+		ari.re->GLSL().GlobeLitShader().SetFogLayerLocal(model);
 		ari.re->GLSL().GlobeLitShader().SetClip(clipCos, clipUp.x, clipUp.y, clipUp.z);
 
 		// Ambient light

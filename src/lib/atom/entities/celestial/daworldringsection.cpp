@@ -921,72 +921,6 @@ void DaWorldRingSection::RenderEnvironmentObject(const AuMatrix4x4& projection, 
 		if(pass == PASS_Far)
 			return;
 
-		// The viewer is a person who is within atmosphere range, even if the density is zero.
-		float atmillum = starLight + fillum*2.f;	// illumination of the atmosphere shell
-		if(atmillum > 1)
-			atmillum = 1;
-		//float atmalpha = 0;
-		fillum += starLight;			// illumination at viewer
-		if(!ari.IsViewTopDown())
-		{
-			if(lookingThroughWater)
-			{
-				// Viewer's eye is under water.
-				// Setup atmospheric fog to present underwater environment.
-				fogDensity = SeaFogDensity();
-
-				QColor colSea = SeaColor();
-				fogcol[0] = colSea.redF() * fillum;
-				fogcol[1] = colSea.greenF() * fillum;
-				fogcol[2] = colSea.blueF() * fillum;
-				fogcol[3] = 1.0f;
-
-				// Could be inside an under sea city.
-				if(sceneAtom->IsInsideEnclosure())
-				{
-					fogDensity /= 5;
-
-					// Under sea inside enclosure. The only visible plants are not in the water.
-					florafogDensity = fatmd/1000.f;
-					florafogcol[0] = colAtm.redF() * fillum;
-					florafogcol[1] = colAtm.greenF() * fillum;
-					florafogcol[2] = colAtm.blueF() * fillum;
-					florafogcol[3] = 1.0f;
-				}
-				else
-				{
-					florafogDensity = fogDensity;
-					florafogcol[0] = fogcol[0];
-					florafogcol[1] = fogcol[1];
-					florafogcol[2] = fogcol[2];
-					florafogcol[3] = fogcol[3];
-				}
-			}
-			else if(fatmd > 0.0)
-			{
-				// Viewer is inside an atmosphere but not under water.
-				// They could be in top down view but we open the sea for them to see to the bottom.
-				// Setup atmospheric fog based on atmosphere density.
-				fogDensity = fatmd/1000.f;
-				//qDebug() << "fogDensity" << fogDensity << "fatmd" << fatmd << "atmDen" << m_byAtmDensity;
-				fogcol[0] = colAtm.redF() * fillum;
-				fogcol[1] = colAtm.greenF() * fillum;
-				fogcol[2] = colAtm.blueF() * fillum;
-				fogcol[3] = 1.0f;
-
-				florafogDensity = fogDensity;
-				florafogcol[0] = fogcol[0];
-				florafogcol[1] = fogcol[1];
-				florafogcol[2] = fogcol[2];
-				florafogcol[3] = fogcol[3];
-			}
-		}
-
-		// Configure ambient lighting for scene near viewer.
-		//qDebug("starLight %g fillum %g atmillum %g atmalpha %g", starLight, fillum, atmillum, atmalpha);
-		// Ambient light is modulated to 50% so the noon-day sun doesn't wash out all detail.
-		float ambientLight = fillum*.5f;
-
 		AuPoint viewerPos;
 		if(viewerAtThisPlanet)
 			sceneAtom->GetLocationRelativeToParent(viewerPos, this);
@@ -998,6 +932,83 @@ void DaWorldRingSection::RenderEnvironmentObject(const AuMatrix4x4& projection, 
 			sceneAtom->GetLocationRelativeToParent(viewerPos, myStar);	// Viewer location relative to my parent star.
 			viewerPos = Transform().UnProject(viewerPos);				// Viewer location relative to me.
 		}
+
+		// The viewer is a person who is within atmosphere range, even if the density is zero.
+		float atmillum = starLight + fillum*2.f;	// illumination of the atmosphere shell
+		if(atmillum > 1)
+			atmillum = 1;
+		//float atmalpha = 0;
+		fillum += starLight;			// illumination at viewer
+		if(!ari.IsViewTopDown() && lookingThroughWater)
+		{
+			ari.re->GLSL().ClearFogLayer();
+			// Viewer's eye is under water.
+			// Setup atmospheric fog to present underwater environment.
+			fogDensity = SeaFogDensity();
+
+			QColor colSea = SeaColor();
+			fogcol[0] = colSea.redF() * fillum;
+			fogcol[1] = colSea.greenF() * fillum;
+			fogcol[2] = colSea.blueF() * fillum;
+			fogcol[3] = 1.0f;
+
+			// Could be inside an under sea city.
+			if(sceneAtom->IsInsideEnclosure())
+			{
+				fogDensity /= 5;
+
+				// Under sea inside enclosure. The only visible plants are not in the water.
+				florafogDensity = fatmd/1000.f;
+				florafogcol[0] = colAtm.redF() * fillum;
+				florafogcol[1] = colAtm.greenF() * fillum;
+				florafogcol[2] = colAtm.blueF() * fillum;
+				florafogcol[3] = 1.0f;
+			}
+			else
+			{
+				florafogDensity = fogDensity;
+				florafogcol[0] = fogcol[0];
+				florafogcol[1] = fogcol[1];
+				florafogcol[2] = fogcol[2];
+				florafogcol[3] = fogcol[3];
+			}
+		}
+		else if(fatmd > 0.0)
+		{
+			// Viewer is inside an atmosphere but not under water.
+			// Setup baseline atmospheric haze plus height-layered weather fog (also active in top-down view).
+			const AuPoint eyePos = model.UnProject(0, 0, 0);
+			const float camAltMSL = (float)AltitudeMSL(eyePos);
+			float weatherFogDensity = 0.f, weatherFogTop = 0.f, weatherFogSurface = 0.f, weatherFogLocal = 0.f;
+			WeatherFogLayerParameters(sceneAtom, weatherFogDensity, weatherFogTop, weatherFogSurface, weatherFogLocal, camAltMSL);
+			if(!ari.IsViewTopDown() || weatherFogDensity > 0.f)
+			{
+				fogDensity = fatmd / 1000.f;
+				DaWorld::AtmosphericFogColor(colAtm, fillum, weatherFogSurface, fogcol[0], fogcol[1], fogcol[2]);
+				fogcol[3] = 1.0f;
+
+				florafogDensity = fogDensity;
+				florafogcol[0] = fogcol[0];
+				florafogcol[1] = fogcol[1];
+				florafogcol[2] = fogcol[2];
+				florafogcol[3] = fogcol[3];
+			}
+			if(weatherFogDensity > 0.f)
+			{
+				AuPoint upEye = model.ProjectVector(-GravityDir(eyePos));
+				upEye.Unit();
+				ari.re->GLSL().SetFogLayer(upEye, camAltMSL, weatherFogDensity, weatherFogTop, weatherFogSurface);
+			}
+			else
+				ari.re->GLSL().ClearFogLayer();
+		}
+		else
+			ari.re->GLSL().ClearFogLayer();
+
+		// Configure ambient lighting for scene near viewer.
+		//qDebug("starLight %g fillum %g atmillum %g atmalpha %g", starLight, fillum, atmillum, atmalpha);
+		// Ambient light is modulated to 50% so the noon-day sun doesn't wash out all detail.
+		float ambientLight = fillum*.5f;
 
 		// Render close up globe model.
 		RenderLegacyCityInteriors(projection, ari, rmod, sceneAtom);
@@ -1110,7 +1121,23 @@ void DaWorldRingSection::RenderEnvironmentObject(const AuMatrix4x4& projection, 
 				// Render the globe.
 				//if(pv.Length() < MinimumSectionLength()/2 + FeetPerMoonOrbit()*2.25)
 				{
-					RenderNearGlobe(projection, model, ari, starLight);
+					const float surfaceIntensity = WeatherFogSurfaceIntensity(MSLAtmosphereDensity());
+					const float fogTop = WeatherFogTopMSL();
+					if(surfaceIntensity > 0.f && fogTop > 0.f)
+					{
+						const AuPoint eyePos = model.UnProject(0, 0, 0);
+						const float camAltMSL = (float)AltitudeMSL(eyePos);
+						AuPoint upEye = model.ProjectVector(-GravityDir(eyePos));
+						upEye.Unit();
+						const float weatherFogDensity = 0.0014f * surfaceIntensity;
+						float fogR = 0.f, fogG = 0.f, fogB = 0.f;
+						DaWorld::AtmosphericFogColor(AtmosphereColor(), 1.f, surfaceIntensity, fogR, fogG, fogB);
+						ari.re->GLSL().SetFogLayer(upEye, camAltMSL, weatherFogDensity, fogTop, surfaceIntensity);
+						RenderNearGlobeFog(projection, model, ari, starLight, 1e-6f, fogR, fogG, fogB);
+						ari.re->GLSL().ClearFogLayer();
+					}
+					else
+						RenderNearGlobe(projection, model, ari, starLight);
 
 					// Render the atmosphere last so it doesn't obscure the sun.
 					renderLast.Insert(rmod, this);
@@ -1194,6 +1221,8 @@ void DaWorldRingSection::RenderLast(const AuMatrix4x4& projection, AuAtomRenderI
 			atmillum = 0;
 
 		float atmalpha = 0;
+		float weatherFogLocal = 0;
+		float fogR = 0, fogG = 0, fogB = 0;
 		if(fatmd > 0.0)
 		{
 			// Viewer is inside an atmosphere but not under water.
@@ -1202,10 +1231,26 @@ void DaWorldRingSection::RenderLast(const AuMatrix4x4& projection, AuAtomRenderI
 			atmalpha = fillum * fatmd/MSLAtmosphereDensity();
 			if(atmalpha > 1)
 				atmalpha = 1;
+			const AuPoint eyePos = model.UnProject(0, 0, 0);
+			const float camAltMSL = (float)AltitudeMSL(eyePos);
+			float weatherFogDensity = 0.f, weatherFogTop = 0.f, weatherFogSurface = 0.f;
+			WeatherFogLayerParameters(sceneAtom, weatherFogDensity, weatherFogTop, weatherFogSurface, weatherFogLocal, camAltMSL);
+			if(weatherFogDensity > 0.f)
+			{
+				AuPoint upEye = model.ProjectVector(-GravityDir(eyePos));
+				upEye.Unit();
+				ari.re->GLSL().SetFogLayer(upEye, camAltMSL, weatherFogDensity, weatherFogTop, weatherFogSurface);
+				DaWorld::AtmosphericFogColor(sceneAtom->ColorOfAtmosphere(), fillum, weatherFogSurface, fogR, fogG, fogB);
+			}
+			else
+				ari.re->GLSL().ClearFogLayer();
 		}
+		else
+			ari.re->GLSL().ClearFogLayer();
 
 		//qDebug() << "DaWorldRingSection::RenderLast" << Id() << Name();
-		RenderAtmosphere(projection, model, *ari.re, ari.mm, 0, viewerAlt, !ari.IsViewTopDown(), atmillum, atmalpha);
+		RenderAtmosphere(projection, model, *ari.re, ari.mm, 0, viewerAlt, !ari.IsViewTopDown(), atmillum, atmalpha,
+				weatherFogLocal, fogR, fogG, fogB);
 
 		// Render smoke at volcanos, vents and bomb craters.
 		//if(HasAtmosphere())
@@ -2289,7 +2334,8 @@ void DaWorldRingSection::CreateCloudsVAO(AuOpenGLFunctions& GLf)
 // 'clouds' is true to render cloud layers
 // viewerContext: 0=in atmosphere, 1=outside nearby, 2=outside at a distance, 3=at globe but at model not ready yet.
 void DaWorldRingSection::RenderAtmosphere(const AuMatrix4x4& projection, const AuMatrix4x4& model, AuGLEffects& re,
-		AuGLModelMaker& mm, int viewerContext, double viewerAlt, bool clouds, float atmIllumination, float atmOpacity)
+		AuGLModelMaker& mm, int viewerContext, double viewerAlt, bool clouds, float atmIllumination, float atmOpacity,
+		float fogVeilIntensity, float fogVeilR, float fogVeilG, float fogVeilB)
 {
 	const bool cull = re.FrustumCulling();
 	const AuViewFrustum frustum(projection * model);
@@ -2343,6 +2389,7 @@ void DaWorldRingSection::RenderAtmosphere(const AuMatrix4x4& projection, const A
 			re.GLSL().AtmosphereRingworldShader().SetProjectionModelView(projection * model);
 			re.GLSL().AtmosphereRingworldShader().SetAtmosphereAlpha(atmOpacity);
 			re.GLSL().AtmosphereRingworldShader().SetAtmosphereAltitudeMSL(AtmosphereHeightMSL());
+			re.GLSL().AtmosphereRingworldShader().SetFogVeil(AuPoint(), 0, 0, 0, 0);
 			re.GLSL().AtmosphereRingworldShader().SetAtmosphereColor(atmColor);
 
 			// Suns
@@ -2419,6 +2466,7 @@ void DaWorldRingSection::RenderAtmosphere(const AuMatrix4x4& projection, const A
 				float liftMax = (m_Wx.LayerAltitude(*this, AuWeather::MiddleClouds) -
 					m_Wx.LayerAltitude(*this, AuWeather::LowClouds)) * .5f;
 				re.glDepthFunc(GL_LEQUAL);
+				re.glDepthMask(GL_FALSE);
 				re.glDisable(GL_CULL_FACE);
 				{
 					float layerAlt = SeaLevelAltitude() + m_Wx.LayerAltitude(*this, AuWeather::LowClouds);
@@ -2503,9 +2551,32 @@ void DaWorldRingSection::RenderAtmosphere(const AuMatrix4x4& projection, const A
 					}
 				}
 				re.glEnable(GL_CULL_FACE);
+				re.glDepthMask(GL_TRUE);
 				re.glDepthFunc(GL_LESS);
 
 				re.GLSL().CloudRingworldShader().Deselect();
+			}
+
+			if(fogVeilIntensity > 0.f)
+			{
+				re.glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+				re.glDepthFunc(GL_LEQUAL);
+				re.glDepthMask(GL_FALSE);
+				re.glFrontFace(GL_CCW);
+				re.GLSL().AtmosphereRingworldShader().Select();
+				re.GLSL().AtmosphereRingworldShader().SetProjectionModelView(projection * model);
+				re.GLSL().AtmosphereRingworldShader().SetAtmosphereAltitudeMSL(AtmosphereHeightMSL());
+				re.GLSL().AtmosphereRingworldShader().SetFogVeil(model.UnProject(0,0,0), fogVeilR, fogVeilG, fogVeilB,
+						fogVeilIntensity);
+				m_Atmosphere.SelectGL();
+				if(!cull || m_Atmosphere.IntersectsFrustum(frustum, shellPadding))
+					m_Atmosphere.DrawGL();
+				m_Atmosphere.DeselectGL();
+				re.GLSL().AtmosphereRingworldShader().SetFogVeil(AuPoint(), 0, 0, 0, 0);
+				re.GLSL().AtmosphereRingworldShader().Deselect();
+				re.glFrontFace(GL_CW);
+				re.glDepthMask(GL_TRUE);
+				re.glDepthFunc(GL_LESS);
 			}
 
 			// Restore blending state to off.
@@ -2634,6 +2705,7 @@ void DaWorldRingSection::RenderAtmosphere(const AuMatrix4x4& projection, const A
 			// Configure atmosphere shader.
 			re.GLSL().AtmosphereRingworldShader().Select();
 			re.GLSL().AtmosphereRingworldShader().SetProjectionModelView(projection * model);
+			re.GLSL().AtmosphereRingworldShader().SetFogVeil(AuPoint(), 0, 0, 0, 0);
 			re.GLSL().AtmosphereRingworldShader().SetAtmosphereColor(atmColor);
 
 			// Suns
@@ -3454,6 +3526,8 @@ void DaWorldRingSection::RenderHull(const AuMatrix4x4& projection, const AuMatri
 		re.GLSL().RingworldHullFogShader().SetProjectionModelView(projection * model);
 		re.GLSL().RingworldHullFogShader().SetTexture(s_TexRingworld);
 		re.GLSL().RingworldHullFogShader().SetFog(fogDensity, fogR, fogG, fogB);
+		re.GLSL().RingworldHullFogShader().SetFogEye(model.UnProject(0, 0, 0));
+		re.GLSL().RingworldHullFogShader().SetFogLayerLocal(model);
 
 		// Ambient light
 		re.GLSL().RingworldHullFogShader().SetAmbientLight(ambientLight);
@@ -8562,6 +8636,7 @@ void DaWorldRingSection::RenderNearGlobeFog(const AuMatrix4x4& projection, const
 		ari.re->GLSL().NearRingworldGlowFogShader().SetProjectionModelView(projection * model);
 		ari.re->GLSL().NearRingworldGlowFogShader().SetSurfaceTexture(m_glTexNearSurface);
 		ari.re->GLSL().NearRingworldGlowFogShader().SetFog(fogDensity, fogR, fogG, fogB);
+		ari.re->GLSL().NearRingworldGlowFogShader().SetFogLayerLocal(model);
 
 		// Set eye position in object space for specular lighting calculations.
 		AuPoint eyeLoc = model.UnProject(ari.re->EyeLocation());
@@ -8596,6 +8671,7 @@ void DaWorldRingSection::RenderNearGlobeFog(const AuMatrix4x4& projection, const
 		ari.re->GLSL().NearRingworldFogShader().SetProjectionModelView(projection * model);
 		ari.re->GLSL().NearRingworldFogShader().SetSurfaceTexture(m_glTexNearSurface);
 		ari.re->GLSL().NearRingworldFogShader().SetFog(fogDensity, fogR, fogG, fogB);
+		ari.re->GLSL().NearRingworldFogShader().SetFogLayerLocal(model);
 
 		// Set eye position in object space for specular lighting calculations.
 		AuPoint eyeLoc = model.UnProject(ari.re->EyeLocation());
@@ -8849,6 +8925,8 @@ void DaWorldRingSection::RenderAtGlobe(const AuMatrix4x4& projection, const AuMa
 	ari.re->GLSL().RingworldLitFloraShader().SetTerrainLookup(m_AtGlobe.m_TexLookup);
 	ari.re->GLSL().RingworldLitFloraShader().SetAltitudeNoiseFactor(m_AtGlobe.AltNoiseFactor(AltitudeIncrement()/3));
 	ari.re->GLSL().RingworldLitFloraShader().SetFog(fogDensity, fogR, fogG, fogB);
+	ari.re->GLSL().RingworldLitFloraShader().SetFogEye(model.UnProject(0, 0, 0));
+	ari.re->GLSL().RingworldLitFloraShader().SetFogLayerLocal(model);
 	ari.re->GLSL().RingworldLitFloraShader().SetClip(clipDist, clipCenter.x, clipCenter.y, clipCenter.z);
 
 	// Ambient light

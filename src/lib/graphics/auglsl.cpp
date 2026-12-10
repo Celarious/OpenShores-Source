@@ -1032,6 +1032,12 @@ AuGLSL::AuGLSL()
 	m_VariantSerial = 0;
 	m_ShadowBodyCount = 0;
 	m_ShadowBodySerial = 1;
+	m_FogLayerUpEye = AuPoint(0, 1, 0);
+	m_FogLayerCamAlt = 0.f;
+	m_FogLayerDensity = 0.f;
+	m_FogLayerTop = 0.f;
+	m_FogLayerIntensity = 0.f;
+	m_FogLayerSerial = 1;
 	m_SunShadowFramebuffer = 0;
 	m_SunShadowTexture = 0;
 	m_SunShadowSize = 0;
@@ -1516,6 +1522,26 @@ void AuGLSL::SetShadowBodies(int count, const float* centersAndRadii)
 		m_ShadowBodies[i] = centersAndRadii[i];
 	m_ShadowBodyCount = count;
 	m_ShadowBodySerial++;
+}
+
+void AuGLSL::SetFogLayer(const AuPoint& upEye, float camAlt, float weatherFogDensity, float fogTop, float weatherFogIntensity)
+{
+	m_FogLayerUpEye = upEye;
+	m_FogLayerCamAlt = camAlt;
+	m_FogLayerDensity = weatherFogDensity * d_FogDensityFactor;
+	m_FogLayerTop = fogTop;
+	m_FogLayerIntensity = weatherFogIntensity;
+	m_FogLayerSerial++;
+}
+
+void AuGLSL::ClearFogLayer()
+{
+	if(m_FogLayerDensity == 0.f && m_FogLayerIntensity == 0.f && m_FogLayerTop == 0.f)
+		return;
+	m_FogLayerDensity = 0.f;
+	m_FogLayerTop = 0.f;
+	m_FogLayerIntensity = 0.f;
+	m_FogLayerSerial++;
 }
 
 bool AuGLSL::BeginSunShadowMap(int size, int suns)
@@ -2516,6 +2542,11 @@ AuGLSLProgram::AuGLSLProgram()
 	m_SunShadowMapLooked = false;
 	m_SunShadowMapSerial = 0;
 	m_SunShadowMapLocalOn = -1;
+	m_fogLayerUp = -1;
+	m_fogLayerParams = -1;
+	m_fogLayerEye = -1;
+	m_FogLayerLooked = false;
+	m_FogLayerSerial = 0;
 }
 
 AuGLSLProgram::~AuGLSLProgram()
@@ -2528,6 +2559,61 @@ void AuGLSLProgram::Select()
 	SendShadowBodies();
 	SendSunShadowMap();
 	SendLightShadowMaps();
+	SendFogLayer();
+}
+
+void AuGLSLProgram::SendFogLayer()
+{
+	if(!m_Owner)
+		return;
+	if(!m_FogLayerLooked)
+	{
+		m_fogLayerUp = m_GLf->glGetUniformLocation(m_Program, "fogLayerUp");
+		m_fogLayerParams = m_GLf->glGetUniformLocation(m_Program, "fogLayerParams");
+		m_fogLayerEye = m_GLf->glGetUniformLocation(m_Program, "fogLayerEye");
+		m_FogLayerLooked = true;
+	}
+	if(m_fogLayerUp < 0 && m_fogLayerParams < 0 && m_fogLayerEye < 0)
+		return;
+	if(m_FogLayerSerial == m_Owner->FogLayerSerial())
+		return;
+	m_FogLayerSerial = m_Owner->FogLayerSerial();
+	if(m_fogLayerUp >= 0)
+	{
+		const AuPoint& up = m_Owner->FogLayerUpEye();
+		m_GLf->glUniform4f(m_fogLayerUp, (GLfloat)up.x, (GLfloat)up.y, (GLfloat)up.z, m_Owner->FogLayerCamAlt());
+	}
+	if(m_fogLayerParams >= 0)
+		m_GLf->glUniform4f(m_fogLayerParams, m_Owner->FogLayerDensity(), m_Owner->FogLayerTop(), m_Owner->FogLayerIntensity(), 0.f);
+}
+
+void AuGLSLProgram::SetFogLayerLocal(const AuMatrix4x4& model)
+{
+	if(!m_Owner)
+		return;
+	if(!m_FogLayerLooked)
+	{
+		m_fogLayerUp = m_GLf->glGetUniformLocation(m_Program, "fogLayerUp");
+		m_fogLayerParams = m_GLf->glGetUniformLocation(m_Program, "fogLayerParams");
+		m_fogLayerEye = m_GLf->glGetUniformLocation(m_Program, "fogLayerEye");
+		m_FogLayerLooked = true;
+	}
+	if(m_fogLayerUp < 0 && m_fogLayerParams < 0 && m_fogLayerEye < 0)
+		return;
+	m_FogLayerSerial = 0;
+	if(m_fogLayerUp >= 0)
+	{
+		AuPoint upLocal = model.UnProjectVector(m_Owner->FogLayerUpEye());
+		upLocal.Unit();
+		m_GLf->glUniform4f(m_fogLayerUp, (GLfloat)upLocal.x, (GLfloat)upLocal.y, (GLfloat)upLocal.z, m_Owner->FogLayerCamAlt());
+	}
+	if(m_fogLayerParams >= 0)
+		m_GLf->glUniform4f(m_fogLayerParams, m_Owner->FogLayerDensity(), m_Owner->FogLayerTop(), m_Owner->FogLayerIntensity(), 0.f);
+	if(m_fogLayerEye >= 0)
+	{
+		AuPoint eyeLocal = model.UnProject(0, 0, 0);
+		m_GLf->glUniform3f(m_fogLayerEye, (GLfloat)eyeLocal.x, (GLfloat)eyeLocal.y, (GLfloat)eyeLocal.z);
+	}
 }
 
 void AuGLSLProgram::SendSunShadowMap()
@@ -3694,6 +3780,7 @@ void AuGLSLNearGlobeFog::Build(AuOpenGLFunctions& GLf, const AuGLSLProgramOpt& o
 	// Locate uniform variables. Their locations will not change unless/until the program is relinked.
 	m_fogColor = GetUniformLoc("fogColor");
 	m_fogDensity = GetUniformLoc("fogDensity");
+	m_fogEye = GetUniformLoc("fogEye");
 	m_pmv = GetUniformLoc("pmv");
 	m_tex = GetUniformLoc("tex");
 
@@ -3769,6 +3856,7 @@ void AuGLSLNearRingworldFog::Build(AuOpenGLFunctions& GLf, const AuGLSLProgramOp
 	// Locate uniform variables. Their locations will not change unless/until the program is relinked.
 	m_fogColor = GetUniformLoc("fogColor");
 	m_fogDensity = GetUniformLoc("fogDensity");
+	m_fogEye = GetUniformLoc("fogEye");
 	m_pmv = GetUniformLoc("pmv");
 	m_tex = GetUniformLoc("tex");
 
@@ -3921,6 +4009,7 @@ void AuGLSLNearGlobeLavaFog::Build(AuOpenGLFunctions& GLf, const AuGLSLProgramOp
 	// Locate uniform variables. Their locations will not change unless/until the program is relinked.
 	m_fogColor = GetUniformLoc("fogColor");
 	m_fogDensity = GetUniformLoc("fogDensity");
+	m_fogEye = GetUniformLoc("fogEye");
 	m_pmv = GetUniformLoc("pmv");
 	m_tex = GetUniformLoc("tex");
 
@@ -4073,6 +4162,7 @@ void AuGLSLNearRingworldGlowFog::Build(AuOpenGLFunctions& GLf, const AuGLSLProgr
 	// Locate uniform variables. Their locations will not change unless/until the program is relinked.
 	m_fogColor = GetUniformLoc("fogColor");
 	m_fogDensity = GetUniformLoc("fogDensity");
+	m_fogEye = GetUniformLoc("fogEye");
 	m_pmv = GetUniformLoc("pmv");
 	m_tex = GetUniformLoc("tex");
 
@@ -4351,6 +4441,7 @@ void AuGLSLGlobeLit::Build(AuOpenGLFunctions& GLf, const AuGLSLProgramOpt& opt)
 	m_clipUp = GetUniformLoc("clipUp");
 	m_fogColor = GetUniformLoc("fogColor");
 	m_fogDensity = GetUniformLoc("fogDensity");
+	m_fogEye = GetUniformLoc("fogEye");
 	m_pmv = GetUniformLoc("pmv");
 	m_texLookup = GetUniformLoc("texLookup");
 	m_texNoise = GetUniformLoc("texNoise");
@@ -4433,6 +4524,7 @@ void AuGLSLGlobeLitFlora::Build(AuOpenGLFunctions& GLf, const AuGLSLProgramOpt& 
 	m_clipUp = GetUniformLoc("clipUp");
 	m_fogColor = GetUniformLoc("fogColor");
 	m_fogDensity = GetUniformLoc("fogDensity");
+	m_fogEye = GetUniformLoc("fogEye");
 	m_pmv = GetUniformLoc("pmv");
 	m_texLookup = GetUniformLoc("texLookup");
 	m_texNoise = GetUniformLoc("texNoise");
@@ -4516,6 +4608,7 @@ void AuGLSLRingworldLitFlora::Build(AuOpenGLFunctions& GLf, const AuGLSLProgramO
 	m_clipDist = GetUniformLoc("clipDist");
 	m_fogColor = GetUniformLoc("fogColor");
 	m_fogDensity = GetUniformLoc("fogDensity");
+	m_fogEye = GetUniformLoc("fogEye");
 	m_pmv = GetUniformLoc("pmv");
 	m_texLookup = GetUniformLoc("texLookup");
 	m_texNoise = GetUniformLoc("texNoise");
@@ -5956,6 +6049,7 @@ void AuGLSLAtmosphere::Build(AuOpenGLFunctions& GLf, const AuGLSLProgramOpt& opt
 	m_atmAlpha = GetUniformLoc("atmAlpha");
 	m_atmColor = GetUniformLoc("atmColor");
 	m_atmRadius = GetUniformLoc("atmRadius");
+	m_fogVeil = GetUniformLoc("fogVeil");
 	m_pmv = GetUniformLoc("pmv");
 
 	for(int sun=0; sun<MAX_SUNS; sun++)
@@ -6027,6 +6121,8 @@ void AuGLSLAtmosphereRingworld::Build(AuOpenGLFunctions& GLf, const AuGLSLProgra
 	m_atmAlpha = GetUniformLoc("atmAlpha");
 	m_atmAltMSL = GetUniformLoc("atmAltMSL");
 	m_atmColor = GetUniformLoc("atmColor");
+	m_fogEye = GetUniformLoc("fogEye");
+	m_fogVeil = GetUniformLoc("fogVeil");
 	m_pmv = GetUniformLoc("pmv");
 
 	for(int sun=0; sun<MAX_SUNS; sun++)
@@ -8180,6 +8276,7 @@ void AuGLSLRingworldHullFog::Build(AuOpenGLFunctions& GLf, const AuGLSLProgramOp
 	// Locate uniform variables. Their locations will not change unless/until the program is relinked.
 	m_fogColor = GetUniformLoc("fogColor");
 	m_fogDensity = GetUniformLoc("fogDensity");
+	m_fogEye = GetUniformLoc("fogEye");
 	m_pmv = GetUniformLoc("pmv");
 	m_tex = GetUniformLoc("tex");
 
@@ -9029,6 +9126,8 @@ void AuGLSLModelTexColor::Build(AuOpenGLFunctions& GLf, const AuGLSLProgramOpt& 
 
 	// Locate uniform variables. Their locations will not change unless/until the program is relinked.
 	m_color = GetUniformLoc("color");
+	m_fogColor = GetUniformLoc("fogColor");
+	m_fogDensity = GetUniformLoc("fogDensity");
 	m_glow = GetUniformLoc("glow");
 	m_mv = GetUniformLoc("mv");
 	m_p = GetUniformLoc("p");
@@ -9069,6 +9168,7 @@ void AuGLSLModelTexColor::Select(const AuMatrix4x4& projection, const AuGLEffect
 {
 	AuGLSLProgram::Select();
 	SetProjection(projection);
+	SetFog(0, 0, 0, 0);
 	if(!m_SunsValid)
 	{
 		// Suns 

@@ -301,24 +301,60 @@ double AuView::GetLocationInfo(QString& worldName, BODY_TYPE& bodyType, QString&
 	}
 
 	// Weather information.
-	oat = QString("%1" + g_Au.DegreeSymbol()).arg(person->OutsideAirTemp(), 0, 'f', 0);
-	float humidity = person->RelativeHumidity();
-	if(std::isnan(humidity))
+	const float oatVal = person->OutsideAirTemp();
+	oat = QString("%1" + g_Au.DegreeSymbol()).arg(oatVal, 0, 'f', 0);
+	const float rawHumidity = person->RelativeHumidity();
+	if(std::isnan(rawHumidity))
 	{
 		wx = QString(QObject::tr("%1C, Humidity Undetermined"))
 			.arg(oat);
 	}
 	else
 	{
-		humidity *= 100;
-		if(humidity > 100)
-			humidity = 100;
+		float humidity = rawHumidity * 100.f;
+		if(humidity > 100.f)
+			humidity = 100.f;
 		wx = QString(QObject::tr("%1C, %2% Humidity"))
 			.arg(oat)
 			.arg(humidity, 0, 'f', 0);
 	}
 	if(planet && person->IsInAtmosphere())
 	{
+		if(!person->IsInsideEnclosure())
+		{
+			if(!std::isnan(rawHumidity) && rawHumidity >= 1.f && oatVal < 100.f)
+			{
+				QString precip;
+				if(oatVal <= 0.f)
+				{
+					if(rawHumidity >= 1.5f)
+						precip = QObject::tr("Heavy Snow");
+					else if(rawHumidity >= 1.25f)
+						precip = QObject::tr("Snow");
+					else
+						precip = QObject::tr("Light Snow");
+				}
+				else
+				{
+					if(rawHumidity >= 1.5f)
+						precip = QObject::tr("Heavy Rain");
+					else if(rawHumidity >= 1.25f)
+						precip = QObject::tr("Rain");
+					else
+						precip = QObject::tr("Light Rain");
+				}
+				wx += ", " + precip;
+			}
+
+			const float fog = planet->WeatherFogIntensity(person);
+			if(fog >= 0.70f)
+				wx += ", " + QObject::tr("Thick Fog");
+			else if(fog >= 0.40f)
+				wx += ", " + QObject::tr("Fog");
+			else if(fog >= 0.15f)
+				wx += ", " + QObject::tr("Light Fog");
+		}
+
 		QPointF windF;
 		const DaWorldLL* llworld = dynamic_cast<const DaWorldLL*>(planet);
 		if(llworld)
