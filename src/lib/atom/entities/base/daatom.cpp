@@ -7146,8 +7146,7 @@ void DaAtom::SceneRenderParameters(const DaAtom* sceneAtom, float& ambientR, flo
 	}
 
 	// We cannot calculate fog without the scene atom.
-	// We do not apply fog when in top down view.
-	if(!sceneAtom || viewIsTopDown)
+	if(!sceneAtom)
 	{
 		// DaSc sometimes calls me with no scene atom, just to get external ambient lighting. See DaSc::InteriorAmbientLight.
 		fogDensity = 0;
@@ -7158,7 +7157,7 @@ void DaAtom::SceneRenderParameters(const DaAtom* sceneAtom, float& ambientR, flo
 	}
 
 	// Fog depends on the atmospheric conditions separating me and the scene atom.
-	if(IsInsideCapsule() && sceneAtom->IsInsideCapsule() &&
+	if(!viewIsTopDown && IsInsideCapsule() && sceneAtom->IsInsideCapsule() &&
 			(this == sceneAtom || dynamic_cast<const DaCapsule*>(CommonParent(sceneAtom, FindEnvironmentAtom()))))
 	{
 		// We are both inside the same capsule.
@@ -7201,7 +7200,7 @@ void DaAtom::SceneRenderParameters(const DaAtom* sceneAtom, float& ambientR, flo
 	}
 
 	// I am inside the atmosphere radius of a world.
-	if(world->Hydrographics())
+	if(!viewIsTopDown && world->Hydrographics())
 	{
 		// The world has seas. Are we separated by water?
 		bool seaFogMe;
@@ -7247,6 +7246,14 @@ void DaAtom::SceneRenderParameters(const DaAtom* sceneAtom, float& ambientR, flo
 		QColor colAtm = ColorOfAtmosphere();
 		float weatherFogDensity = 0.f, weatherFogTop = 0.f, weatherFogSurface = 0.f, weatherFogLocal = 0.f;
 		world->WeatherFogLayerParameters(sceneAtom, weatherFogDensity, weatherFogTop, weatherFogSurface, weatherFogLocal);
+		if(viewIsTopDown && weatherFogDensity <= 0.f)
+		{
+			fogDensity = 0;
+			fogR = 0;
+			fogG = 0;
+			fogB = 0;
+			return;
+		}
 		float fogIllum = fillum;
 		if(sealedLegacyBasement || IsInsideCapsule())
 		{

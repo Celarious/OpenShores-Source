@@ -601,21 +601,6 @@ float WeatherFogSlotIntensity(quint64 seed, qint64 slot)
 	const float t = (roll - threshold) / (1.f - threshold);
 	return 0.45f + 0.55f * t;		// Moderate to very thick fog when an event occurs.
 }
-
-// TEMP: Remove after fog testing.
-int s_TempFogOverride = 0;
-}
-
-// TEMP: Remove after fog testing.
-void DaWorld::SetTempFogOverride(int mode)
-{
-	s_TempFogOverride = qBound(0, mode, 3);
-}
-
-// TEMP: Remove after fog testing.
-int DaWorld::TempFogOverride()
-{
-	return s_TempFogOverride;
 }
 
 float DaWorld::WeatherFogTopMSL() const
@@ -632,13 +617,6 @@ float DaWorld::WeatherFogSurfaceIntensity(float mslAtmDensity) const
 		return 0.f;
 
 	const float atmScale = qMin(1.f, mslAtmDensity / 0.35f);
-
-	// TEMP: Remove after fog testing.
-	if(s_TempFogOverride > 0)
-	{
-		static const float kTempIntensities[4] = {0.f, 0.25f, 0.55f, 0.95f};
-		return kTempIntensities[s_TempFogOverride] * atmScale;
-	}
 
 	// Ringworld sections share a seed via their parent star so adjacent sections transition seamlessly.
 	const quint64 seed = (BodyType() == BODY_Ringworld && !ParentId().IsNull())

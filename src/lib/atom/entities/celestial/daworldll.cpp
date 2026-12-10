@@ -14330,17 +14330,7 @@ void DaWorldLL::SceneRenderParameters(const DaAtom* sceneAtom, float& ambientR, 
 
 	sunsBlocked = false;
 
-	// We do not apply fog when in top down view.
-	if(viewIsTopDown)
-	{
-		fogDensity = 0;
-		fogR = 0;
-		fogG = 0;
-		fogB = 0;
-		return;
-	}
-
-	if(Hydrographics())
+	if(!viewIsTopDown && Hydrographics())
 	{
 		// This world has seas. Are we separated by water?
 		bool seaFogMe;
@@ -14386,6 +14376,14 @@ void DaWorldLL::SceneRenderParameters(const DaAtom* sceneAtom, float& ambientR, 
 		QColor colAtm = sceneAtom->ColorOfAtmosphere();
 		float weatherFogDensity = 0.f, weatherFogTop = 0.f, weatherFogSurface = 0.f, weatherFogLocal = 0.f;
 		WeatherFogLayerParameters(sceneAtom, weatherFogDensity, weatherFogTop, weatherFogSurface, weatherFogLocal);
+		if(viewIsTopDown && weatherFogDensity <= 0.f)
+		{
+			fogDensity = 0;
+			fogR = 0;
+			fogG = 0;
+			fogB = 0;
+			return;
+		}
 		if(IsGasGiant() && sceneAtom->IsEyeUnderWater())
 		{
 			fogDensity = SeaFogDensity();

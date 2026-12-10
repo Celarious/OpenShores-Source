@@ -36,7 +36,6 @@ protected slots:
 	void RequestCityLastReport();
 	void ShowSceneAtomicStructure();
 	void ShowTargetAtomicStructure();
-	void TempFogOverrideChanged(int index);	// TEMP: Remove after fog testing.
 
 protected:
 	int CurrentFloraZone() const;			// 0=polar, 1=temperate, 2=tropical, negative is an error code

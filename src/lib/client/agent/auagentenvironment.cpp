@@ -16,7 +16,6 @@
 #include "dasolarsystem.h"
 #include "daworldll.h"
 #include "dgdata.h"
-#include <QComboBox>
 #include <QGridLayout>
 #include <QInputDialog>
 #include <QLabel>
@@ -98,16 +97,6 @@ AuAgentEnvironment::AuAgentEnvironment(QWidget* parent) : QWidget(parent)
 		connect(showTargetAtoms, SIGNAL(clicked()), SLOT(ShowTargetAtomicStructure()));
 	}
 
-	// TEMP: Remove after fog testing.
-	QLabel* tempFogLabel = new QLabel("Weather Fog (Temp)");
-	QComboBox* tempFogCombo = new QComboBox;
-	tempFogCombo->addItem("Auto (Normal)");
-	tempFogCombo->addItem("Light Fog");
-	tempFogCombo->addItem("Fog");
-	tempFogCombo->addItem("Thick Fog");
-	tempFogCombo->setCurrentIndex(DaWorld::TempFogOverride());
-	connect(tempFogCombo, SIGNAL(currentIndexChanged(int)), SLOT(TempFogOverrideChanged(int)));
-
 	// Layout
 	QGridLayout* lay = new QGridLayout;
 	int row=0;
@@ -155,12 +144,6 @@ AuAgentEnvironment::AuAgentEnvironment(QWidget* parent) : QWidget(parent)
 		row++;
 	}
 
-	// TEMP: Remove after fog testing.
-	lay->addWidget(tempFogLabel, row,0, 1,3);
-	row++;
-	lay->addWidget(tempFogCombo, row,1, 1,2);
-	row++;
-
 	lay->setRowStretch(row,1);
 	row++;
 
@@ -171,12 +154,6 @@ AuAgentEnvironment::AuAgentEnvironment(QWidget* parent) : QWidget(parent)
 
 AuAgentEnvironment::~AuAgentEnvironment()
 {
-}
-
-// TEMP: Remove after fog testing.
-void AuAgentEnvironment::TempFogOverrideChanged(int index)
-{
-	DaWorld::SetTempFogOverride(index);
 }
 
 void AuAgentEnvironment::EnvChgGroundCover()

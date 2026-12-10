@@ -211,6 +211,10 @@ in vec3									normal;					// Incoming vertex normal.
 in vec3									position;				// Incoming vertex location.
 in vec4									texCoordShine;			// Incoming texture coordinate(xy), shininess(z), tex tile index(w)
 
+uniform float							fogDensity;				// Fog density for exponential fog calculation.
+uniform vec4							fogLayerUp;				// Local up unit vector (xyz) and camera altitude MSL (w).
+uniform vec4							fogLayerParams;			// Weather fog density (x), top MSL (y), surface intensity (z).
+
 #ifdef PER_PIXEL_LIGHTING
 out vec4								vertLitScale;
 out float								vertLitShininess;
@@ -220,14 +224,57 @@ out vec3								vertLitN;
 out vec4								vertColor;				// Outgoing vertex color.
 #endif
 out vec2								vertTexCoord;			// Outgoing texture coordinate(xy)
-out vec3								vertFogEyePos;			// Outgoing eye-space position for radial per-fragment fog.
+out float								vertFogFactor;			// Outgoing radial height-layered fog factor.
 flat out float							texTileIndex;			// Texture tile index in the palette. Must not be interpolated.
+
+float heightFogOpticalDepth(vec3 eyeVec, float baseDensity)
+{
+	float dist = length(eyeVec);
+	float d = dist * baseDensity;
+	if(baseDensity > 0.0 && fogLayerParams.x > 0.0 && fogLayerParams.y > 0.0)
+	{
+		float hTop = fogLayerParams.y;
+		float h0 = fogLayerUp.w;
+		float h1 = h0 + dot(eyeVec, fogLayerUp.xyz);
+		if(min(h0, h1) < hTop)
+		{
+			float dh = h1 - h0;
+			float t0 = 0.0;
+			float t1 = 1.0;
+			float ha = h0;
+			float hb = h1;
+			if(h0 > hTop)
+			{
+				t0 = (hTop - h0) / dh;
+				ha = hTop;
+			}
+			else if(h1 > hTop)
+			{
+				t1 = (hTop - h0) / dh;
+				hb = hTop;
+			}
+			float ua = 1.0 - clamp(ha / hTop, 0.0, 1.0);
+			float ub = 1.0 - clamp(hb / hTop, 0.0, 1.0);
+			d += fogLayerParams.x * dist * max(t1 - t0, 0.0) * (0.5 * (ua + ub));
+		}
+	}
+	return d;
+}
 
 void main()
 {
 	// Calculate vertex position in eye space.
 	gl_Position = mv * vec4(position, 1);
-	vertFogEyePos = gl_Position.xyz;
+#ifdef PER_PIXEL_LIGHTING
+	vertLitP = gl_Position.xyz;
+#endif
+	if(fogDensity > 0.0)
+	{
+		float fogDist = heightFogOpticalDepth(gl_Position.xyz, fogDensity);
+		vertFogFactor = 1.0 - exp(-fogDist * fogDist);
+	}
+	else
+		vertFogFactor = 0.0;
 
 	// Calculate lighting using eye space position and normal.
 	vec4 eyeN = normalize(mv * vec4(normal, 1) - mv * vec4(0,0,0,1));	// Surface normal in eye space.
@@ -250,7 +297,6 @@ void main()
 #ifdef PER_PIXEL_LIGHTING
 	vertLitScale = vec4(1, 1, 1, 1) * color;
 	vertLitShininess = texCoordShine.z;
-	vertLitP = gl_Position.xyz;
 	vertLitN = eyeN.xyz;
 #else
 	vertColor = vec4(computeLighting(light, texCoordShine.z, gl_Position.xyz, eyeN.xyz), 1) * color;

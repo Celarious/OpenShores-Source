@@ -963,6 +963,7 @@ struct DaLegacyCity::Runtime
 		QByteArray enclosureKey;
 		AuLegacyBd::Geometry::Mesh mesh;
 		QSharedPointer<AuLegacyScGeometry::CollisionWorld> collision;
+		QSharedPointer<AuLegacyScGeometry::CollisionWorld> sight;
 		AuLegacyBd::Paths::Graph paths;
 		QVector<LegacyBuildingStation> stations;
 		QSharedPointer<const RenderData> render;
@@ -1809,6 +1810,18 @@ struct DaLegacyCity::Runtime
 				collisionMesh.batches.append(imported);
 			}
 			building.collision.reset(new AuLegacyScGeometry::CollisionWorld(collisionMesh));
+			AuLegacyShip::Rendering::Mesh sightMesh;
+			for(const auto& batch : building.mesh.batches)
+			{
+				// Sight uses visible triangles; walking ramps are movement proxies.
+				if(batch.collisionOnly || batch.doorId || batch.empireFlag || batch.depthOnly || batch.enclosure) continue;
+				AuLegacyShip::Rendering::Batch imported;
+				imported.vertices = batch.vertices;
+				imported.equipment = false;
+				imported.material = AuLegacyShip::Rendering::Material::HullWall;
+				sightMesh.batches.append(imported);
+			}
+			building.sight.reset(new AuLegacyScGeometry::CollisionWorld(sightMesh));
 			if(prepareRender) building.render = PrepareRender(building, atlases, textures);
 			buildings.append(std::move(building));
 		}
@@ -3877,6 +3890,7 @@ DaAtom* DaLegacyCity::SightTarget(const DaAtom* observer, const AuPoint& eye,
 	for(const auto& building : m_Runtime->buildings)
 	{
 		if(!m_Runtime->CurrentCollision(building)) continue;
+		if(!building.sight || !building.sight->IsValid()) continue;
 		AuMatrix4x4 placement;
 		world->BuildingConstructionTransform(world->LocOfLL(building.state.location, building.state.altitudeMSL),
 			building.state.facingRadians, nullptr, AuPoint(), placement);
@@ -3887,21 +3901,12 @@ DaAtom* DaLegacyCity::SightTarget(const DaAtom* observer, const AuPoint& eye,
 		AuPoint first, second;
 		if(!box.IsPointInside(source) && !box.IsPointInside(target)
 			&& !box.SegmentIntersection(source, target, first, second)) continue;
-		for(const auto& batch : building.mesh.batches)
-		{
-			// Sight uses visible triangles; walking ramps are movement proxies.
-			if(batch.collisionOnly || batch.doorId || batch.empireFlag || batch.depthOnly || batch.enclosure) continue;
-			for(int i=0; i+2<batch.vertices.size(); i+=3)
-			{
-				const AuTriangle triangle(Point(batch.vertices[i].position), Point(batch.vertices[i+1].position), Point(batch.vertices[i+2].position));
-				AuPoint hit;
-				if(triangle.SegmentIntersection(hit, source, target) != 3) continue;
-				const auto location = transform.Project(hit);
-				if(location.Distance2(eye) >= sighted.Distance2(eye)) continue;
-				sighted = location; part = building.state.id; shield = false; best = const_cast<DaLegacyCity*>(this);
-				if(surfaceNormal) *surfaceNormal = transform.ProjectVector(Point(batch.vertices[i].normal));
-			}
-		}
+		AuPoint hit, faceNormal;
+		if(!building.sight->IntersectSightSegment(source, target, hit, surfaceNormal ? &faceNormal : nullptr)) continue;
+		const auto location = transform.Project(hit);
+		if(location.Distance2(eye) >= sighted.Distance2(eye)) continue;
+		sighted = location; part = building.state.id; shield = false; best = const_cast<DaLegacyCity*>(this);
+		if(surfaceNormal) *surfaceNormal = transform.ProjectVector(faceNormal);
 	}
 	return best;
 }
@@ -6313,6 +6318,7 @@ void DaLegacyCity::RenderCity(const AuMatrix4x4& projection, AuAtomRenderInfo& a
 	GLfloat polygonOffsetFactor = 0, polygonOffsetUnits = 0;
 	ari.re->glGetFloatv(GL_POLYGON_OFFSET_FACTOR, &polygonOffsetFactor);
 	ari.re->glGetFloatv(GL_POLYGON_OFFSET_UNITS, &polygonOffsetUnits);
+	bool fogDisabled = false;
 	for(const auto& draw : m_Runtime->drawBatches)
 	{
 		if(draw.interior != beforeTerrain) continue;
@@ -6337,8 +6343,13 @@ void DaLegacyCity::RenderCity(const AuMatrix4x4& projection, AuAtomRenderInfo& a
 		float red = ambientR, green = ambientG, blue = ambientB;
 		if(draw.sealedBasement) BuildingInteriorAmbient(powered, red, green, blue);
 		shader.SetAmbientLight(red, green, blue);
-		if(draw.sealedBasement) shader.SetFog(0, 0, 0, 0);
-		else shader.SetFog(fogDensity, fogR, fogG, fogB);
+		const bool noFog = draw.sealedBasement;
+		if(noFog != fogDisabled)
+		{
+			fogDisabled = noFog;
+			if(fogDisabled) shader.SetFog(0, 0, 0, 0);
+			else shader.SetFog(fogDensity, fogR, fogG, fogB);
+		}
 		for(int sun = 0; sun < MAX_SUNS; ++sun)
 		{
 			const AuGLSun& light = ari.re->Sun(sun);
@@ -6377,7 +6388,11 @@ void DaLegacyCity::RenderCity(const AuMatrix4x4& projection, AuAtomRenderInfo& a
 	}
 	if(hasDistant)
 	{
-		shader.SetFog(fogDensity, fogR, fogG, fogB);
+		if(fogDisabled)
+		{
+			fogDisabled = false;
+			shader.SetFog(fogDensity, fogR, fogG, fogB);
+		}
 		AuPoint distantSun(0, 0, 0);
 		const AuPoint cityCenter = worldModel.Project(Transform().Translation());
 		const AuPoint up = worldModel.ProjectVector(-world->GravityDir(Transform().Translation()));

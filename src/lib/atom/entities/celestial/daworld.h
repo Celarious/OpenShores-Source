@@ -929,9 +929,6 @@ public:
 	static float AtmosphericFogDensity(float atmDensity, float weatherFogIntensity);
 	static void AtmosphericFogColor(const QColor& colAtm, float fillum, float weatherFogIntensity,
 			float& fogR, float& fogG, float& fogB);
-	// TEMP: Remove after fog testing. 0=Auto, 1=Light Fog, 2=Fog, 3=Thick Fog.
-	static void SetTempFogOverride(int mode);
-	static int TempFogOverride();
 
 	// Spherical worlds return the radius of their ball of dirt. Ringworlds return 0.
 	// This differs from the sea level radius on gas giants.

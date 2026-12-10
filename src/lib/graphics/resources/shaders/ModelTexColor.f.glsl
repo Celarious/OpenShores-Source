@@ -341,7 +341,6 @@ uniform vec3							glow;
 uniform sampler2D						texPaletteHigh;			// Palette of textures for various combinations of materials.
 uniform sampler2D						texPaletteLow;			// Palette of textures for various combinations of materials.
 uniform vec3							fogColor;				// Fog color.
-uniform float							fogDensity;				// Fog density for exponential fog calculation.
 uniform bool directTexture;
 uniform ivec3 directBuildingWindow; // Original effect, near mode, day/powered-night/unpowered-night.
 uniform vec4 distantBuildingLight;
@@ -358,56 +357,10 @@ in vec3									vertLitN;
 in vec4									vertColor;				// Incoming fragment color interpolated from the vertex color.
 #endif
 in vec2									vertTexCoord;			// Incoming texture coordinate (xy)
-in vec3									vertFogEyePos;			// Incoming eye-space position for radial per-fragment fog.
+in float								vertFogFactor;			// Incoming radial height-layered fog factor.
 flat in float							texTileIndex;			// Texture tile index in the palette. Must not be interpolated.
 
 out vec4								fragColor;				// Outgoing fragment color.
-
-uniform vec4							fogLayerUp;				// Local up unit vector (xyz) and camera altitude MSL (w).
-uniform vec4							fogLayerParams;			// Weather fog density (x), top MSL (y), surface intensity (z).
-
-float heightFogOpticalDepth(vec3 eyeVec, float baseDensity)
-{
-	float dist = length(eyeVec);
-	float d = dist * baseDensity;
-	if(baseDensity > 0.0 && fogLayerParams.x > 0.0 && fogLayerParams.y > 0.0)
-	{
-		float hTop = fogLayerParams.y;
-		float h0 = fogLayerUp.w;
-		float h1 = h0 + dot(eyeVec, fogLayerUp.xyz);
-		if(min(h0, h1) < hTop)
-		{
-			float dh = h1 - h0;
-			float t0 = 0.0;
-			float t1 = 1.0;
-			float ha = h0;
-			float hb = h1;
-			if(h0 > hTop)
-			{
-				t0 = (hTop - h0) / dh;
-				ha = hTop;
-			}
-			else if(h1 > hTop)
-			{
-				t1 = (hTop - h0) / dh;
-				hb = hTop;
-			}
-			float ua = 1.0 - clamp(ha / hTop, 0.0, 1.0);
-			float ub = 1.0 - clamp(hb / hTop, 0.0, 1.0);
-			d += fogLayerParams.x * dist * max(t1 - t0, 0.0) * (0.5 * (ua + ub));
-		}
-	}
-	return d;
-}
-
-vec3 applyFog(vec3 rgb)
-{
-	if(fogDensity <= 0.0)
-		return rgb;
-	float fogDist = heightFogOpticalDepth(vertFogEyePos, fogDensity);
-	float fogFactor = 1.0 - exp(-fogDist * fogDist);
-	return mix(rgb, fogColor, fogFactor);
-}
 
 void main()
 {
@@ -433,86 +386,87 @@ void main()
 			vec3 windowColor = distantBuildingWindows == 1 ? electricWindowColor : candleWindowColor;
 			fragColor.rgb = mix(fragColor.rgb, windowColor, glow);
 		}
-		fragColor.rgb = applyFog(fragColor.rgb);
-		return;
 	}
+	else
+	{
 #ifdef PER_PIXEL_LIGHTING
-	vec4 vertColor = vec4(computeLighting(light, vertLitShininess, vertLitP, normalize(vertLitN)), 1) * vertLitScale;
-	vertColor.rgb = min(vertColor.rgb + glow, vec3(1.5, 1.5, 1.5));
+		vec4 vertColor = vec4(computeLighting(light, vertLitShininess, vertLitP, normalize(vertLitN)), 1) * vertLitScale;
+		vertColor.rgb = min(vertColor.rgb + glow, vec3(1.5, 1.5, 1.5));
 #endif
-	if(directTexture)
-	{
-		vec4 surface = texture(texPaletteLow, vertTexCoord);
-		fragColor = surface * vertColor;
-		// Recovered Buildings*Near vertex rule: ordinary windows become
-		// transparent with camera proximity; stained glass keeps its effect.
-		int effect = directBuildingWindow.x;
-		if(directBuildingWindow.y != 0 && effect < 3)
-			effect = 0;
-		if(surface.a < .91)
+		if(directTexture)
 		{
-			if(effect == 0)
-				discard;
-			// Recovered BuildingsLights/BuildingsNight fragment colours.
-			// Only window pixels bypass surface lighting, without bloom.
-			if(directBuildingWindow.z == 1)
+			vec4 surface = texture(texPaletteLow, vertTexCoord);
+			fragColor = surface * vertColor;
+			// Recovered Buildings*Near vertex rule: ordinary windows become
+			// transparent with camera proximity; stained glass keeps its effect.
+			int effect = directBuildingWindow.x;
+			if(directBuildingWindow.y != 0 && effect < 3)
+				effect = 0;
+			if(surface.a < .91)
 			{
-				if(effect == 1) fragColor.rgb = vec3(1., 214./255., 170./255.);
-				else if(effect == 2) fragColor.rgb = electricWindowColor;
-				else if(effect == 3) fragColor.rgb = surface.rgb;
+				if(effect == 0)
+					discard;
+				// Recovered BuildingsLights/BuildingsNight fragment colours.
+				// Only window pixels bypass surface lighting, without bloom.
+				if(directBuildingWindow.z == 1)
+				{
+					if(effect == 1) fragColor.rgb = vec3(1., 214./255., 170./255.);
+					else if(effect == 2) fragColor.rgb = electricWindowColor;
+					else if(effect == 3) fragColor.rgb = surface.rgb;
+				}
+				else if(directBuildingWindow.z == 2)
+				{
+					if(effect == 1) fragColor.rgb = candleWindowColor;
+					else if(effect == 3) fragColor.rgb = surface.rgb / 3.;
+				}
 			}
-			else if(directBuildingWindow.z == 2)
-			{
-				if(effect == 1) fragColor.rgb = candleWindowColor;
-				else if(effect == 3) fragColor.rgb = surface.rgb / 3.;
-			}
+			fragColor.a = 1;
 		}
-		fragColor.a = 1;
-		fragColor.rgb = applyFog(fragColor.rgb);
-		return;
+		else
+		{
+			// Palette is 16 rows x 8 columns. Total tiles is 16*8 = 128
+			vec2 tile;
+			tile.x = floor(texTileIndex/16);							// Column index 0..4
+			tile.y = floor(texTileIndex - (tile.x * 16));				// Row index 0..15
+			tile /= vec2(8, 16);
+
+			vec4 highColor;
+			{
+				// Use high resolution textures.
+				vec2 tertex = tile + vec2(.5/2048., .5/4096.);			// Add 1/2 pixel to avoid seam.
+
+				// Calculate tile texture coords.
+				// Limit to 255 pixels of texture to avoid seam.
+				vec2 vertTex = min(fract(vertTexCoord.xy) / vec2(8,16), vec2(255./2048., 255./4096.));
+
+				// Convert incoming texture coordinate to a subtile coordinate in the texPaletteHigh texture.
+				vec2 terCoord = tertex + vertTex;
+				highColor = texture(texPaletteHigh, terCoord);			// Calculate base palette color.
+			}
+
+			vec4 lowColor;
+			{
+				// Use low resolution textures.
+				vec2 tertex = tile + vec2(.5/128., .5/256.);			// Add 1/2 pixel to avoid seam.
+
+				// Calculate tile texture coords for multi sampling.
+				// Limit to 15 pixels of texture to avoid seam.
+				vec2 vertTex = min(fract(vertTexCoord.xy) / vec2(8,16), vec2(15./128., 15./256.));
+
+				// Convert incoming texture coordinate to a subtile coordinate in the texPaletteLow texture.
+				vec2 terCoord = tertex + vertTex;
+				lowColor = texture(texPaletteLow, terCoord);
+			}
+
+			// Combine the low res texture lookup with the high res texture lookup based on depth in the scene.
+			fragColor = mix(highColor, lowColor, smoothstep(.9, 1.01, gl_FragCoord.z));
+
+			// Modulate with vertColor for lighting effect.
+			fragColor *= vertColor;
+		}
 	}
-
-	// Palette is 16 rows x 8 columns. Total tiles is 16*8 = 128
-	vec2 tile;
-	tile.x = floor(texTileIndex/16);							// Column index 0..4
-	tile.y = floor(texTileIndex - (tile.x * 16));				// Row index 0..15
-	tile /= vec2(8, 16);
-
-	vec4 highColor;
-	{
-		// Use high resolution textures.
-		vec2 tertex = tile + vec2(.5/2048., .5/4096.);			// Add 1/2 pixel to avoid seam.
-
-		// Calculate tile texture coords.
-		// Limit to 255 pixels of texture to avoid seam.
-		vec2 vertTex = min(fract(vertTexCoord.xy) / vec2(8,16), vec2(255./2048., 255./4096.));
-
-		// Convert incoming texture coordinate to a subtile coordinate in the texPaletteHigh texture.
-		vec2 terCoord = tertex + vertTex;
-		highColor = texture(texPaletteHigh, terCoord);			// Calculate base palette color.
-	}
-
-	vec4 lowColor;
-	{
-		// Use low resolution textures.
-		vec2 tertex = tile + vec2(.5/128., .5/256.);			// Add 1/2 pixel to avoid seam.
-
-		// Calculate tile texture coords for multi sampling.
-		// Limit to 15 pixels of texture to avoid seam.
-		vec2 vertTex = min(fract(vertTexCoord.xy) / vec2(8,16), vec2(15./128., 15./256.));
-
-		// Convert incoming texture coordinate to a subtile coordinate in the texPaletteLow texture.
-		vec2 terCoord = tertex + vertTex;
-		lowColor = texture(texPaletteLow, terCoord);
-	}
-
-	// Combine the low res texture lookup with the high res texture lookup based on depth in the scene.
-	fragColor = mix(highColor, lowColor, smoothstep(.9, 1.01, gl_FragCoord.z));
-
-	// Modulate with vertColor for lighting effect.
-	fragColor *= vertColor;
 
 	// Calculate fog effect on fragment color but do not modify the alpha using fog.
 	// Fog density value is 1 for full fog, 0 for no fog.
-	fragColor.rgb = applyFog(fragColor.rgb);
+	fragColor.rgb = mix(fragColor.rgb, fogColor, vertFogFactor);
 }
