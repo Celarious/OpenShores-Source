@@ -44,19 +44,17 @@ void main()
 		discard;
 	vec3 d = camF + camR*(vertUV.x*2. - 1.)*tanHalf.x + camU*(vertUV.y*2. - 1.)*tanHalf.y;
 	float eyeZ = depthP.y/(z*2. - 1. + depthP.x);
-	vec3 P = eyePos + d*eyeZ;
+	vec3 eyeVec = d*eyeZ;
+	float fogVis = shadowFogVis(eyeVec);
+	if(fogVis <= .005)
+		discard;
+	vec3 P = eyePos + eyeVec;
 	vec3 L = normalize(sunPos - P);
 	vec3 up = normalize(P);
 	float mu = max(dot(L, up), .15);
-	wxFootFeet = max(eyeZ*.002, 40.);
+	wxFootFeet = max(eyeZ*.003, 180.);
 	vec3 hit = normalize(P + L*((cloudRadius - length(P))/mu));
-	float turn = fract(52.9829189*fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))))*6.2831853;
-	vec3 side = normalize(cross(hit, vec3(.31, .52, .8)));
-	vec3 other = cross(hit, side);
-	float blur = max(wxFootFeet*3., 160.)/cloudRadius;
-	float s = 0.;
-	if(dot(L, up) > 0.)
-		s = (cloudShadowAt(normalize(hit + (side*cos(turn) + other*sin(turn))*blur)) +
-			cloudShadowAt(normalize(hit - (side*cos(turn) + other*sin(turn))*blur)))*.5;
-	fragColor = vec4(vec3(1. - s*shadowStrength*smoothstep(0., .12, dot(L, up)))*ringOpen(P, L) + ditherNoise()*1.5, 1.);
+	float s = dot(L, up) > 0. ? cloudShadowAt(hit) : 0.;
+	float ringDark = mix(1., ringOpen(P, L), fogVis);
+	fragColor = vec4(vec3(1. - s*shadowStrength*fogVis*smoothstep(0., .12, dot(L, up)))*ringDark + ditherNoise()*1.5, 1.);
 }

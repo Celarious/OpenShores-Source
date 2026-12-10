@@ -79,6 +79,9 @@ struct AUGL_DLL AuVolCloudWorld
 	float								ringInner;
 	float								ringOuter;
 	float								ringSeed;
+	float								shadowFogDensity;
+	float								shadowFogUp[4];
+	float								shadowFogParams[3];
 
 	AuVolCloudWorld();
 };
@@ -203,6 +206,7 @@ private:
 	void BindTexture(AuGLSLVolCloud& p, const char* name, int unit, GLenum target, GLuint tex);
 	void DrawGlare(const AuVolCloudWorld& w);
 	void SetRingShadow(AuGLSLVolCloud& p, const AuVolCloudWorld& w);
+	void SetShadowFog(AuGLSLVolCloud& p, const AuVolCloudWorld& w);
 	GLuint RingProfile(quint32 id, float seed);
 
 public:
@@ -227,6 +231,7 @@ public:
 	void AddBody(const AuPoint& eyeCenter, double radius, quint32 id);
 	void FillAir(AuVolCloudWorld& w, const QColor& air, float density, float fog, double eyeAlt, float top, bool scatter);
 	void FillLights(AuVolCloudWorld& w, const AuMatrix4x4& model, quint32 selfId, double surfRadius, float starLight);
+	void FillShadowFog(AuVolCloudWorld& w, const AuMatrix4x4& model, float baseFogDensity);
 
 	void DrawRingShadow(const AuVolCloudWorld& w, float strength);
 	void DrawRingVolume(const AuVolCloudWorld& w, float fade, int scalePercent);

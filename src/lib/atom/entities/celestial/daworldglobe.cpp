@@ -2885,6 +2885,12 @@ void DaWorldGlobe::VolCloudFill(AuVolCloudWorld& w, AuGLEffects& re, const AuMat
 			? AuVolClouds::LightEye() : re.EyeLocation())).Length() - SeaLevelRadius();
 	re.VolClouds()->FillAir(w, AtmosphereColor(), MSLAtmosphereDensity(), wx.fog, eyeAlt, (float)AtmosphereTopMSL(), scatter);
 	re.VolClouds()->FillLights(w, model, Id().GetID(), SeaLevelRadius(), FindParentSolarSystem()->StarLight());
+	if(scatter)
+	{
+		const float baseFog = (!s_VolOverhead || re.GLSL().FogLayerDensity() > 0.f)
+				? AtmosphereDensity((float)eyeAlt) / 1000.f : 0.f;
+		re.VolClouds()->FillShadowFog(w, model, baseFog);
+	}
 	if(m_WxStorms)
 		AuVolCloudFillStorms(w, *m_WxStorms, Id().GetID());
 }

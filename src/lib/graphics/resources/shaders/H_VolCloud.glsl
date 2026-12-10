@@ -166,6 +166,44 @@ float cloudShadowAt(vec3 unit)
 	return 1. - exp(-max(c.top - c.base, 0.)*5.);
 }
 
+uniform float							shadowFogDensity;
+uniform vec4							shadowFogUp;
+uniform vec3							shadowFogParams;
+
+float shadowFogVis(vec3 eyeVec)
+{
+	if(shadowFogDensity <= 0.)
+		return 1.;
+	float dist = length(eyeVec);
+	float d = dist*shadowFogDensity;
+	if(shadowFogParams.x > 0. && shadowFogParams.y > 0.)
+	{
+		float hTop = shadowFogParams.y;
+		float h0 = shadowFogUp.w;
+		float h1 = h0 + dot(eyeVec, shadowFogUp.xyz);
+		if(min(h0, h1) < hTop)
+		{
+			float dh = h1 - h0;
+			float t0 = 0., t1 = 1.;
+			float ha = h0, hb = h1;
+			if(h0 > hTop)
+			{
+				t0 = (hTop - h0)/dh;
+				ha = hTop;
+			}
+			else if(h1 > hTop)
+			{
+				t1 = (hTop - h0)/dh;
+				hb = hTop;
+			}
+			float ua = 1. - clamp(ha/hTop, 0., 1.);
+			float ub = 1. - clamp(hb/hTop, 0., 1.);
+			d += shadowFogParams.x*dist*max(t1 - t0, 0.)*(.5*(ua + ub));
+		}
+	}
+	return exp(-d*d);
+}
+
 #define WXC_Clear 0
 #define WXC_Rain 1
 #define WXC_Snow 2

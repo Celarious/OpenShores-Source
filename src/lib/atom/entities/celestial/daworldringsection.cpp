@@ -2224,6 +2224,12 @@ void DaWorldRingSection::VolCloudFill(AuVolCloudWorld& w, AuVolRingWx& shared, A
 			(float)AtmosphereHeightMSL(), scatter);
 	w.eyeAlt = (float)CGAltitude(eye);
 	re.VolClouds()->FillLights(w, model, Id().GetID(), 0., FindParentSolarSystem()->StarLight());
+	if(scatter)
+	{
+		const float baseFog = (!s_VolRingOverhead || re.GLSL().FogLayerDensity() > 0.f)
+				? DaWorld::AtmosphereDensity(w.eyeAlt) / 1000.f : 0.f;
+		re.VolClouds()->FillShadowFog(w, model, baseFog);
+	}
 	AuVolCloudFillStorms(w, shared.storms, shared.parent);
 }
 

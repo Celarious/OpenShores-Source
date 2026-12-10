@@ -27,7 +27,11 @@ void main()
 		discard;
 	vec3 d = camF + camR*(vertUV.x*2. - 1.)*tanHalf.x + camU*(vertUV.y*2. - 1.)*tanHalf.y;
 	float eyeZ = depthP.y/(z*2. - 1. + depthP.x);
-	vec3 P = eyePos + d*eyeZ;
+	vec3 eyeVec = d*eyeZ;
+	float fogVis = shadowFogVis(eyeVec);
+	if(fogVis <= .005)
+		discard;
+	vec3 P = eyePos + eyeVec;
 	vec3 L = normalize(ringSun - P);
 	wxFootFeet = max(eyeZ*.002, 60.);
 	float tau = 0.;
@@ -38,5 +42,5 @@ void main()
 		tau += ringDensity(P + L*alt, false, hn, storm);
 	}
 	float s = (1. - exp(-tau*2.2))*(1. - smoothstep(50000., 110000., eyeZ));
-	fragColor = vec4(vec3(1. - s*shadowStrength) + ditherNoise()*1.5, 1.);
+	fragColor = vec4(vec3(1. - s*shadowStrength*fogVis) + ditherNoise()*1.5, 1.);
 }

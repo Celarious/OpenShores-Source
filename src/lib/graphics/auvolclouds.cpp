@@ -227,6 +227,11 @@ AuVolCloudWorld::AuVolCloudWorld()
 	ringInner = 0;
 	ringOuter = 0;
 	ringSeed = 0;
+	shadowFogDensity = 0;
+	for(int i=0; i<4; i++)
+		shadowFogUp[i] = 0;
+	for(int i=0; i<3; i++)
+		shadowFogParams[i] = 0;
 }
 
 AuGLSLVolCloud::AuGLSLVolCloud(const QString& vertexName, const QString& fragmentName)
@@ -836,6 +841,35 @@ void AuVolClouds::SetRingShadow(AuGLSLVolCloud& p, const AuVolCloudWorld& w)
 	BindTexture(p, "texRing", 3, GL_TEXTURE_2D, w.ringId ? RingProfile(w.ringId, w.ringSeed) : m_TexBlue);
 }
 
+void AuVolClouds::SetShadowFog(AuGLSLVolCloud& p, const AuVolCloudWorld& w)
+{
+	p.Set1f("shadowFogDensity", w.shadowFogDensity);
+	p.Set4f("shadowFogUp", w.shadowFogUp[0], w.shadowFogUp[1], w.shadowFogUp[2], w.shadowFogUp[3]);
+	p.Set3f("shadowFogParams", w.shadowFogParams[0], w.shadowFogParams[1], w.shadowFogParams[2]);
+}
+
+void AuVolClouds::FillShadowFog(AuVolCloudWorld& w, const AuMatrix4x4& model, float baseFogDensity)
+{
+	w.shadowFogDensity = baseFogDensity > 0.f ? baseFogDensity : 0.f;
+	w.shadowFogParams[0] = 0.f;
+	w.shadowFogParams[1] = 0.f;
+	w.shadowFogParams[2] = 0.f;
+	w.shadowFogUp[0] = w.shadowFogUp[1] = w.shadowFogUp[2] = w.shadowFogUp[3] = 0.f;
+	const AuGLSL& glsl = m_RE.GLSL();
+	if(glsl.FogLayerDensity() > 0.f && glsl.FogLayerTop() > 0.f)
+	{
+		AuPoint upLocal = model.UnProjectVector(glsl.FogLayerUpEye());
+		upLocal.Unit();
+		w.shadowFogUp[0] = (float)upLocal.x;
+		w.shadowFogUp[1] = (float)upLocal.y;
+		w.shadowFogUp[2] = (float)upLocal.z;
+		w.shadowFogUp[3] = glsl.FogLayerCamAlt();
+		w.shadowFogParams[0] = glsl.FogLayerDensity();
+		w.shadowFogParams[1] = glsl.FogLayerTop();
+		w.shadowFogParams[2] = glsl.FogLayerIntensity();
+	}
+}
+
 GLuint AuVolClouds::RingProfile(quint32 id, float seed)
 {
 	QHash<quint32, GLuint>::const_iterator found = m_RingProfiles.constFind(id);
@@ -942,6 +976,7 @@ void AuVolClouds::DrawShadow(const AuVolCloudWorld& w, float strength)
 	p.Set1f("cloudRadius", w.layerRadius);
 	p.Set1f("shadowStrength", strength);
 	SetRingShadow(p, w);
+	SetShadowFog(p, w);
 	m_RE.glBindVertexArray(m_EmptyVAO);
 	m_RE.glDrawArrays(GL_TRIANGLES, 0, 3);
 }
@@ -1237,6 +1272,7 @@ void AuVolClouds::DrawRingShadow(const AuVolCloudWorld& w, float strength)
 	SetCamera(p);
 	BindTexture(p, "texDepth", 9, GL_TEXTURE_2D, m_TexDepth);
 	p.Set1f("shadowStrength", strength);
+	SetShadowFog(p, w);
 	m_RE.glBindVertexArray(m_EmptyVAO);
 	m_RE.glDrawArrays(GL_TRIANGLES, 0, 3);
 }
