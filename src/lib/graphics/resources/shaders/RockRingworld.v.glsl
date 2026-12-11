@@ -129,7 +129,8 @@ void computePointLight(PointLight light,
 vec3 computeLighting(LightSources light,
 			float shininess,
 			vec3 P,
-			vec3 N)
+			vec3 N,
+			vec3 cityLight)
 {
 	// Get a diffuse contribution from each sun that is enabled.
 	vec3 diffuseLight = vec3(0,0,0);
@@ -190,7 +191,8 @@ vec3 computeLighting(LightSources light,
 	//vec3 ambient = light.ambient * (dot(N, light.ambientUp) + 1)/2;
 
 	// Calculate spherical ambient lighting that drops off to 20% the ambient light value.
-	vec3 ambient = mix(light.ambient * .15, light.ambient, (dot(N, light.ambientUp) + 1.)/2.);
+	vec3 amb = light.ambient + cityLight;
+	vec3 ambient = mix(amb * .15, amb, (dot(N, light.ambientUp) + 1.)/2.);
 
 	// Calculate final color of lit vertex.
 	vec3 color = ambient + diffuseSum + specularSum;
@@ -210,6 +212,8 @@ uniform LightSources					light;					// Light sources.
 uniform mat4							mv;						// Model view matrix of globe.
 uniform mat4							p;						// Projection matrix.
 uniform mat4							rockM;					// Rock placement matrix on globe.
+uniform int								instanceBase;
+uniform samplerBuffer					instances;
 
 in vec3									normal;					// Incoming vertex normal.
 in vec3									position;				// Incoming vertex location.
@@ -220,6 +224,8 @@ out vec4								vertLitScale;
 out float								vertLitShininess;
 out vec3								vertLitP;
 out vec3								vertLitN;
+flat out vec3							vertGlow;
+flat out vec3							vertCityLight;
 #else
 out vec4								vertColor;				// Outgoing vertex color.
 #endif
@@ -264,20 +270,36 @@ float heightFogOpticalDepth(vec3 eyeVec, float baseDensity)
 
 void main()
 {
+	mat4 placement = rockM;
+	vec4 color = glowAlpha;
+	vec3 cityLight = vec3(0.);
+	if(instanceBase >= 0)
+	{
+		int at = (instanceBase + gl_InstanceID) * FLORA_INSTANCE_TEXELS;
+		placement = mat4(texelFetch(instances, at), texelFetch(instances, at + 1),
+				texelFetch(instances, at + 2), texelFetch(instances, at + 3));
+		vec4 glowWind = texelFetch(instances, at + 4);
+		vec4 cityAlpha = texelFetch(instances, at + 5);
+		color = vec4(glowWind.rgb, cityAlpha.a);
+		cityLight = cityAlpha.rgb;
+	}
+
 	// Calculate vertex position in eye space.
-	mat4 mvplant = mv * rockM;
+	mat4 mvplant = mv * placement;
 	gl_Position = mvplant * vec4(position, 1);
 
 	// Calculate lighting using eye space position and normal.
 	vec4 eyeN = normalize(mvplant * vec4(normal, 1) - mvplant * vec4(0,0,0,1));	// Surface normal in eye space.
 #ifdef PER_PIXEL_LIGHTING
-	vertLitScale = vec4(1, 1, 1, glowAlpha.a);
+	vertLitScale = vec4(1, 1, 1, color.a);
 	vertLitShininess = texCoordShine.z;
 	vertLitP = gl_Position.xyz;
 	vertLitN = eyeN.xyz;
+	vertGlow = color.rgb;
+	vertCityLight = cityLight;
 #else
-	vertColor = vec4(computeLighting(light, texCoordShine.z, gl_Position.xyz, eyeN.xyz), glowAlpha.a);
-	vertColor.rgb = min(vertColor.rgb+glowAlpha.rgb, vec3(1.5, 1.5, 1.5));
+	vertColor = vec4(computeLighting(light, texCoordShine.z, gl_Position.xyz, eyeN.xyz, cityLight), color.a);
+	vertColor.rgb = min(vertColor.rgb+color.rgb, vec3(1.5, 1.5, 1.5));
 #endif
 
 	vec3 fogEyePos = gl_Position.xyz;

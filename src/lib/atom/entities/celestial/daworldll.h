@@ -1766,6 +1766,10 @@ protected:
 	void RenderPlantShadowInstances(AuGLEffects& re, const AuMatrix4x4& model, AuSunShadowPass& sp,
 			const DePlanetFlora* flora, AuGLVAO** meshes, const QMap<AuResKey, AuGlobeFlora>& grass,
 			AuGLVAO** distantMeshes = 0);
+	void RenderRockInstances(AuGLEffects& re, AuGLModelMaker& mm, AuGLSLRockProgram& shader, const AuMatrix4x4& model,
+			const AuViewFrustum& frustum, const AuPoint& groundPos, AuGLVAO** meshes);
+	void RenderRockShadowInstances(AuGLEffects& re, const AuMatrix4x4& model, AuSunShadowPass& sp, AuGLVAO** meshes,
+			GLuint texRock);
 	bool m_HasLegacyCitySurface = false; // Rendering only; never used by gameplay/terrain queries.
 
 public:	// Operators

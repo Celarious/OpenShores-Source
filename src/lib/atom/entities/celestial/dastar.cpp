@@ -2077,24 +2077,9 @@ void DaStar::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtomRender
 			ari.re->GLSL().LineShader().SetProjectionModelView(projection * rmod.Matrix(ParentId()));
 			ari.re->GLSL().LineShader().SetColor(QColor(96,96,192));
 
-			// Compile a list of vertex locations.
 			AuPoint poleVec = Transform().ProjectVector(0,0,Radius()*1.5);
-			AuPointArray verts;
-			AuPoint start(Location());
-			verts.append(start + poleVec);
-			verts.MakeCircle(AuPoint(0,0), start, 128);
-			verts.append(verts[1]);
-			verts.append(start - poleVec);
-
-			// Make a VAO of the vertex locations.
-			AuGLVAO vao;
-			vao.CreateForLines(*ari.re, verts, true, GL_STREAM_DRAW);
-
-			// Display the VAO once and clean it up.
-			vao.SelectGL();
-			vao.DrawGL(GL_LINE_STRIP);
-			vao.DeselectGL();
-			vao.DeleteGL();
+			DaWorldSphere::DrawOrbitRing(*ari.re, m_OrbitRingVAO, m_OrbitRingStart, m_OrbitRingPole, m_OrbitRingSegments,
+					Location(), poleVec, 128);
 
 			ari.re->GLSL().LineShader().Deselect();
 		}
@@ -2699,6 +2684,10 @@ void DaStar::DeleteDeviceObjects(AuAtomRenderInfo& ari)
 
 	if(m_SolarDisk.VAO())
 		m_SolarDisk.DeleteGL();
+
+	if(m_OrbitRingVAO.VAO())
+		m_OrbitRingVAO.DeleteGL();
+	m_OrbitRingSegments = 0;
 
 	for(int i=0; i<4; i++)
 		m_TexCorona[i] = 0;

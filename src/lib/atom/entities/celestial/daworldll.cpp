@@ -106,6 +106,81 @@ public:
 		++m_Count;
 	}
 
+	void AddRock(AuGLVAO* mesh, GLuint texture, const AuGlobeRock& rock, float alpha = 1.f)
+	{
+		Group* group;
+		if(alpha >= 1.f)
+			group = &m_Opaque[qMakePair(texture, mesh->VAO())];
+		else
+		{
+			if(m_Blended.isEmpty() || m_Blended.last().mesh != mesh || m_Blended.last().texture != texture)
+				m_Blended.append(Group());
+			group = &m_Blended.last();
+		}
+		group->mesh = mesh;
+		group->texture = texture;
+		AuGLPlantInstance instance = {};
+		const double* matrix = rock.Transform().GLMatrix();
+		std::copy(matrix, matrix + 16, instance.placement);
+		instance.glowWind[0] = rock.m_GlowR;
+		instance.glowWind[1] = rock.m_GlowG;
+		instance.glowWind[2] = rock.m_GlowB;
+		instance.glowWind[3] = 0.f;
+		instance.cityAlpha[0] = rock.m_CityR;
+		instance.cityAlpha[1] = rock.m_CityG;
+		instance.cityAlpha[2] = rock.m_CityB;
+		instance.cityAlpha[3] = alpha;
+		group->plants.append(instance);
+		++m_Count;
+	}
+
+	void DrawRocks(AuGLEffects& re, AuGLSLRockProgram& shader) const
+	{
+		if(!m_Count) return;
+		const int capacity = re.GLSL().MaxPlantInstances();
+		Q_ASSERT(capacity > 0);
+		if(capacity <= 0) return;
+
+		QVector<AuGLPlantInstance> data;
+		data.reserve(m_Count);
+		struct DrawRange { AuGLVAO* mesh; int end; };
+		QVector<DrawRange> ranges;
+		auto append = [&](const Group& group)
+		{
+			data += group.plants;
+			ranges.append(DrawRange{group.mesh, data.size()});
+		};
+		for(const Group& group : m_Opaque) append(group);
+		const int firstBlended = ranges.size();
+		for(const Group& group : m_Blended) append(group);
+
+		re.glDisable(GL_BLEND);
+		int range = 0;
+		for(int start = 0; start < m_Count;)
+		{
+			const int count = qMin(capacity, m_Count - start);
+			re.GLSL().UploadPlantInstances(data.constData() + start, count);
+			const int end = start + count;
+			for(int pos = start; pos < end;)
+			{
+				const DrawRange& draw = ranges.at(range);
+				if(range == firstBlended)
+					re.glEnable(GL_BLEND);
+				shader.SetInstanceBase(pos - start);
+				draw.mesh->SelectGL();
+				const int next = qMin(draw.end, end);
+				draw.mesh->DrawGLInstanced(next - pos);
+				draw.mesh->DeselectGL();
+				pos = next;
+				if(pos == draw.end) ++range;
+			}
+			start = end;
+		}
+		shader.SetInstanceBase(-1);
+		if(!m_Blended.isEmpty())
+			re.glDisable(GL_BLEND);
+	}
+
 	void Draw(AuGLEffects& re, AuGLSLPlantProgram& shader, const AuPoint* forces, bool colorPass) const
 	{
 		if(!m_Count) return;
@@ -216,6 +291,55 @@ void DaWorldLL::RenderPlantShadowInstances(AuGLEffects& re, const AuMatrix4x4& m
 		CollectPlantShadows(instances, grass, flora, meshes, model, sp, 5, qMin(grassFt * grassFt, g_Au.GrassViewRangeFt2() * .64));
 	}
 	instances.Draw(re, re.GLSL().FloraDepthShader(), m_PlantShadowWind, false);
+}
+
+void DaWorldLL::RenderRockShadowInstances(AuGLEffects& re, const AuMatrix4x4& model, AuSunShadowPass& sp, AuGLVAO** meshes,
+		GLuint texRock)
+{
+	if(!meshes || m_Rocks.isEmpty()) return;
+	AuFloraInstances instances;
+	const double range2 = g_Au.RockViewRangeFt2();
+	for(QMap<AuResKey, AuGlobeRock>::const_iterator gi = m_Rocks.cbegin(); gi != m_Rocks.cend(); ++gi)
+	{
+		const double reach = 25;
+		const AuPoint pv = model.Project(gi->Location());
+		if(pv.Length2() > range2 || !sp.Asked(pv.x, pv.y, pv.z, reach) || !sp.Reaches(pv.x, pv.y, pv.z, reach))
+			continue;
+		AuGLVAO* vao = meshes[gi->m_VAOIndex];
+		if(!vao || !vao->VAO()) continue;
+		instances.AddRock(vao, texRock, *gi);
+		sp.Drew();
+	}
+	static const AuPoint zeroForces[10];
+	instances.Draw(re, re.GLSL().FloraDepthShader(), zeroForces, false);
+}
+
+void DaWorldLL::RenderRockInstances(AuGLEffects& re, AuGLModelMaker& mm, AuGLSLRockProgram& shader, const AuMatrix4x4& model,
+		const AuViewFrustum& frustum, const AuPoint& groundPos, AuGLVAO** meshes)
+{
+	if(!meshes || m_Rocks.isEmpty()) return;
+	AuFloraInstances instances;
+	const bool cull = re.FrustumCulling();
+	const double range2 = g_Au.RockViewRangeFt2();
+	for(QMap<AuResKey, AuGlobeRock>::iterator gi = m_Rocks.begin(); gi != m_Rocks.end(); ++gi)
+	{
+		AuGlobeRock& rock = gi.value();
+		const AuPoint viewPt = model.Project(rock.Location());
+		const float rockAlpha = rock.ViewAlpha(33, viewPt, groundPos, range2, 20, cull);
+		if(rockAlpha <= 0.f) continue;
+
+		AuGLVAO*& vao = meshes[rock.m_VAOIndex];
+		if(!vao) vao = new AuGLVAO;
+		if(!vao->VAO())
+		{
+			if(!mm.LegacyDecorationStep()) continue;
+			rock.CreateVAO(re, *vao);
+		}
+		if(!vao->VAO()) continue;
+		if(cull && !vao->IntersectsFrustum(frustum, model * rock.Transform(), 0)) continue;
+		instances.AddRock(vao, 0, rock, rockAlpha);
+	}
+	instances.DrawRocks(re, shader);
 }
 
 void DaWorldLL::CreateWoodyPlantMesh(AuGLEffects& re, AuGLVAO& mesh, const DePlanetFlora& flora, const AuGlobeFlora& plant,

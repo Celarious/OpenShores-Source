@@ -7,6 +7,10 @@
 <qresource prefix="/instance-shaders">
 	<file alias="Snow.v.glsl">shaders/Snow.v.glsl</file>
 	<file alias="SnowRingworld.v.glsl">shaders/SnowRingworld.v.glsl</file>
+	<file alias="Rock.v.glsl">shaders/Rock.v.glsl</file>
+	<file alias="Rock.f.glsl">shaders/Rock.f.glsl</file>
+	<file alias="RockRingworld.v.glsl">shaders/RockRingworld.v.glsl</file>
+	<file alias="RockRingworld.f.glsl">shaders/RockRingworld.f.glsl</file>
 	<file alias="H_FloraVertex.glsl">shaders/H_FloraVertex.glsl</file>
 	<file alias="FloraDepth.v.glsl">shaders/FloraDepth.v.glsl</file>
 	<file alias="Flora.v.glsl">shaders/Flora.v.glsl</file>

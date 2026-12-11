@@ -16,6 +16,10 @@ class AUATOM_DLL DaWorldSphere : public DaWorldLL
 	mutable QReadWriteLock				m_SphereLock;
 	mutable double						m_AxialTilt;			// Gen'd, not stored.
 	double								m_RotationAngleOffset;	// Used by designer preview.
+	AuGLVAO								m_OrbitRingVAO;
+	AuPoint								m_OrbitRingStart;
+	AuPoint								m_OrbitRingPole;
+	int									m_OrbitRingSegments = 0;
 
 public:	// Constructors
 	DaWorldSphere();
@@ -275,7 +279,14 @@ public:	// Methods
 
 	virtual quint32 WorldPopulationMax() const;
 
+	virtual void DeleteDeviceObjects(AuAtomRenderInfo& ari);
+
+	static void DrawOrbitRing(AuGLEffects& re, AuGLVAO& vao, AuPoint& cachedStart, AuPoint& cachedPole,
+			int& cachedSegments, const AuPoint& start, const AuPoint& poleVec, int segments);
+
 protected:
+	void RenderOrbitRing(AuGLEffects& re, const AuPoint& start, const AuPoint& poleVec, int segments);
+
 	double CalcAngleOfRotation() const;
 
 	double CalcAngleOfRotation(qint64 msecsSinceEpoch) const;

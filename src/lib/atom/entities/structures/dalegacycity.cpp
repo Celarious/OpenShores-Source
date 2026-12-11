@@ -1085,6 +1085,8 @@ struct DaLegacyCity::Runtime
 	QHash<quint32, QSharedPointer<const RenderData>> drawnModels;
 	QHash<quint32, Upload> uploads;
 	QVector<FlagDraw> flagDraws;
+	AuGLVAO navBeaconVAO;
+	AuPoint navBeaconBottom, navBeaconTop;
 	QVector<AuMatrix4x4> minePosts;
 	QSharedPointer<MinePostJob> minePostJob;
 	quint64 minePostRevision = 0, minePostTerrainRevision = 0;
@@ -1837,6 +1839,7 @@ struct DaLegacyCity::Runtime
 		for(auto& upload : uploads) for(auto& batch : upload.draws) if(batch.vao.VAO()) batch.vao.DeleteGL();
 		for(auto& flag : flagDraws) if(flag.vao.VAO()) flag.vao.DeleteGL();
 		flagDraws.clear();
+		if(navBeaconVAO.VAO()) navBeaconVAO.DeleteGL();
 		drawBatches.clear(); drawnModels.clear(); uploads.clear(); drawRevision = 0;
 		if(ari.re) ari.re->DeleteTextures(id.GetID());
 	}
@@ -5949,15 +5952,25 @@ void DaLegacyCity::RenderAirportNavBeacon(const AuMatrix4x4& projection, AuAtomR
 	const AuMatrix4x4 clip = projection * worldModel;
 	if(!ari.re->FrustumCulling() || AuViewFrustum(clip).IntersectsBox(bottom.Min(top), bottom.Max(top)))
 	{
-		AuPointArray vertices;
-		vertices.append(bottom);
-		vertices.append(top);
-		AuGLVAO vao;
-		vao.CreateForLines(*ari.re, vertices, false, GL_STREAM_DRAW);
+		QMutexLocker lock(&m_Runtime->lock);
+		if(!m_Runtime->navBeaconVAO.VAO() || m_Runtime->navBeaconBottom != bottom || m_Runtime->navBeaconTop != top)
+		{
+			AuPointArray vertices;
+			vertices.append(bottom);
+			vertices.append(top);
+			m_Runtime->navBeaconVAO.UpdateForLines(*ari.re, vertices, false, GL_STATIC_DRAW);
+			m_Runtime->navBeaconBottom = bottom;
+			m_Runtime->navBeaconTop = top;
+		}
 		auto& shader = ari.re->GLSL().LineShader();
 		shader.Select(); shader.SetProjectionModelView(clip);
 		shader.SetColor(color.redF(), color.greenF(), color.blueF(), 1);
-		if(vao.VAO()) { vao.SelectGL(); vao.DrawGL(GL_LINES); vao.DeselectGL(); vao.DeleteGL(); }
+		if(m_Runtime->navBeaconVAO.VAO())
+		{
+			m_Runtime->navBeaconVAO.SelectGL();
+			m_Runtime->navBeaconVAO.DrawGL(GL_LINES);
+			m_Runtime->navBeaconVAO.DeselectGL();
+		}
 		shader.Deselect();
 	}
 	// Reuse the modern airport's projected text path, alignment and blending.
@@ -6082,7 +6095,9 @@ void DaLegacyCity::RenderSunShadowDepth(AuAtomRenderInfo& ari, AuModelMatrixHash
 	for(const auto& draw : m_Runtime->drawBatches)
 	{
 		// Entrance masks hide terrain; they are not physical surfaces.
-		if(draw.depthOnly || !draw.castsShadow || !draw.vao.VAO()) continue;
+		// Sealed basements have no sunlight and cannot cast sun shadows.
+		if(draw.depthOnly || !draw.castsShadow || (draw.sealedBasement && pass.m_Cascade < SUN_SHADOW_CASCADES)
+			|| !draw.vao.VAO()) continue;
 		const auto found = buildingModels.constFind(draw.development);
 		if(found == buildingModels.cend()) continue;
 		AuMatrix4x4 model = *found;
@@ -6248,7 +6263,7 @@ void DaLegacyCity::RenderCity(const AuMatrix4x4& projection, AuAtomRenderInfo& a
 		const Runtime::Building* building = nullptr;
 		AuMatrix4x4 placement, model;
 		AuViewFrustum frustum, maskFrustum;
-		bool inRange = true, insideVisible = false, dark = false;
+		bool inRange = true, insideVisible = false, dark = false, sealedBasementVisible = false;
 		const Runtime::DistantDraw* distant = nullptr;
 	};
 	QHash<quint32, BuildingView> buildingViews;
@@ -6296,6 +6311,22 @@ void DaLegacyCity::RenderCity(const AuMatrix4x4& projection, AuAtomRenderInfo& a
 			view.frustum.Set(clip);
 			view.maskFrustum.Set(clip, false);
 		}
+		if(beforeTerrain && view.insideVisible)
+			view.sealedBasementVisible = view.model.UnProject(ari.re->EyeLocation()).z < 1.0;
+	}
+	if(beforeTerrain)
+	{
+		// Above grade, terrain occludes sealed basements everywhere except through
+		// visible depth-only entrance masks.
+		for(const auto& draw : m_Runtime->drawBatches)
+		{
+			if(!draw.depthOnly || !draw.vao.VAO()) continue;
+			const auto found = buildingViews.find(draw.development);
+			if(found == buildingViews.end() || !found->inRange || !found->insideVisible
+				|| found->sealedBasementVisible) continue;
+			if(!ari.re->FrustumCulling() || draw.vao.IntersectsFrustum(found->maskFrustum))
+				found->sealedBasementVisible = true;
+		}
 	}
 	shader.SetDirectTextureGlobe(worldModel.Translation(),
 		world->AtomType() == ATOM_WorldGlobe || world->AtomType() == ATOM_WorldGasGiant);
@@ -6327,6 +6358,7 @@ void DaLegacyCity::RenderCity(const AuMatrix4x4& projection, AuAtomRenderInfo& a
 		// Hide basement openings and their terrain masks together. The outward-facing
 		// glass cap is still exterior and uses its opaque window effect at a distance.
 		if(draw.interior && !found->insideVisible && !draw.exteriorGlass) continue;
+		if(draw.sealedBasement && !found->sealedBasementVisible) continue;
 		AuMatrix4x4 buildingModel = found->model;
 		const auto turret = turretModels.constFind((quint64(draw.development) << 32) | draw.turretId);
 		if(draw.turretId && turret != turretModels.cend()) buildingModel = worldModel * *turret;

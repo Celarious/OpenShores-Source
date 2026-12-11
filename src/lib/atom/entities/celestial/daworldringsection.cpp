@@ -8677,36 +8677,10 @@ void DaWorldRingSection::RenderSunShadowDepth(AuAtomRenderInfo& ari, AuModelMatr
 		const AuMatrix4x4& model = rmod.Matrix(Id());
 		AuGLSLFloraDepth& shader = ari.re->GLSL().FloraDepthShader();
 		shader.SetModelView(model);
-		AuGLVAO* curvao = 0;
 		if(m_pFlora && m_FloraVAOsHigh)
 			RenderPlantShadowInstances(*ari.re, model, sp, m_pFlora, m_FloraVAOsHigh, m_Grass);
 		if(m_RockVAOs && !m_Rocks.isEmpty())
-		{
-			shader.SetTexture(s_TexRock);
-			shader.SetForceVector(0, 0, 0);
-			for(QMap<AuResKey, AuGlobeRock>::iterator gi = m_Rocks.begin(); gi != m_Rocks.end(); gi++)
-			{
-				const double reach = 25;
-				AuPoint pv = model.Project((*gi).Location());
-				if(pv.Length2() > g_Au.RockViewRangeFt2() || !sp.Asked(pv.x, pv.y, pv.z, reach) || !sp.Reaches(pv.x, pv.y, pv.z, reach))
-					continue;
-				AuGLVAO* vao = m_RockVAOs[(*gi).m_VAOIndex];
-				if(!vao || !vao->VAO())
-					continue;
-				shader.SetPlantMatrix((*gi).Transform());
-				if(vao != curvao)
-				{
-					if(curvao)
-						curvao->DeselectGL();
-					vao->SelectGL();
-					curvao = vao;
-				}
-				vao->DrawGL();
-				sp.Drew();
-			}
-		}
-		if(curvao)
-			curvao->DeselectGL();
+			RenderRockShadowInstances(*ari.re, model, sp, m_RockVAOs, s_TexRock);
 		return;
 	}
 	if(sp.m_Family != SSF_Terrain || m_AtGlobe.m_TriVAOs.empty())
@@ -9381,9 +9355,6 @@ void DaWorldRingSection::RenderFlora(const AuMatrix4x4& projection, const AuMatr
 void DaWorldRingSection::RenderRocks(const AuMatrix4x4& projection, const AuMatrix4x4& model, AuGLEffects& re, AuGLModelMaker& mm,
 		const AuPoint& viewerPos, float ambientLight, float fogDensity, float fogR, float fogG, float fogB)
 {
-	const bool cull = re.FrustumCulling();
-
-	Q_UNUSED(projection);
 	if(!m_RockVAOs)
 	{
 		// We will create a static array big enough for every possible VAO. We will only create the individual VAOs as they are
@@ -9441,91 +9412,9 @@ void DaWorldRingSection::RenderRocks(const AuMatrix4x4& projection, const AuMatr
 		const AuGLSun& sun = re.Sun(sunIndex);
 		re.GLSL().RockRingworldShader().SetSunShadowAngle(sunIndex, ShadowPanelSunAngle(sun.m_ShadowAngle));
 	}
+	re.GLSL().RockRingworldShader().SetGlowAlpha(0.f, 0.f, 0.f, 1.f);
 
-	// Configure glow state.
-	float glowR=0, glowG=0, glowB=0;
-	float rockAlpha = 1.f, curRockAlpha = 1.f;
-	re.GLSL().RockRingworldShader().SetGlowAlpha(glowR, glowG, glowB, rockAlpha);
-
-	float ambR = ambientLight;
-	float ambG = ambientLight;
-	float ambB = ambientLight;
-
-	AuGLVAO* curvao = 0;
-	for(QMap<AuResKey, AuGlobeRock>::iterator gi = m_Rocks.begin(); gi != m_Rocks.end(); gi++)
-	{
-		// Calculate alpha based on position in the scene.
-		AuPoint viewPt = model.Project((*gi).Location());
-		float rockAlpha = (*gi).ViewAlpha(33, viewPt, groundPos, g_Au.RockViewRangeFt2(), 20, cull);
-		if(rockAlpha <= 0.)
-			continue;
-
-		// Configure ambient light.
-		float iambR = ambientLight + (*gi).m_CityR;
-		float iambG = ambientLight + (*gi).m_CityG;
-		float iambB = ambientLight + (*gi).m_CityB;
-		if(iambR != ambR || iambG != ambG || iambB != ambB)
-		{
-			ambR = iambR;
-			ambG = iambG;
-			ambB = iambB;
-			re.GLSL().RockRingworldShader().SetAmbientLight(ambR, ambG, ambB);
-		}
-
-		// Configure glow.
-		if((*gi).m_GlowR != glowR || (*gi).m_GlowG != glowG || (*gi).m_GlowB != glowB || rockAlpha != curRockAlpha)
-		{
-			glowR = (*gi).m_GlowR;
-			glowG = (*gi).m_GlowG;
-			glowB = (*gi).m_GlowB;
-			curRockAlpha = rockAlpha;
-			re.GLSL().RockRingworldShader().SetGlowAlpha(glowR, glowG, glowB, rockAlpha);
-			if(rockAlpha >= 1.f)
-				re.glDisable(GL_BLEND);
-			else
-				re.glEnable(GL_BLEND);
-		}
-
-		// Insure we have the specific VAO that is referenced.
-		AuGLVAO* vao = m_RockVAOs[(*gi).m_VAOIndex];
-		if(!vao)
-		{
-			// Create a vao.
-			vao = new AuGLVAO;
-			m_RockVAOs[(*gi).m_VAOIndex] = vao;
-		}
-
-		if(!vao->VAO())
-		{
-			if(!mm.LegacyDecorationStep()) continue;
-			// Create the specific VAO model we need.
-			(*gi).CreateVAO(re, *vao);
-		}
-
-		if(vao->VAO())
-		{
-			if(cull && !vao->IntersectsFrustum(AuViewFrustum(projection * model * (*gi).Transform())))
-				continue;
-
-			// Multiply by model matrix to place the rock in the view.
-			re.GLSL().RockRingworldShader().SetRockMatrix((*gi).Transform());
-
-			if(vao != curvao)
-			{
-				if(curvao)
-					curvao->DeselectGL();
-				vao->SelectGL();
-				curvao = vao;
-			}
-			vao->DrawGL();
-		}
-	}
-
-	if(curvao)
-	{
-		curvao->DeselectGL();
-		curvao = 0;
-	}
+	RenderRockInstances(re, mm, re.GLSL().RockRingworldShader(), model, AuViewFrustum(projection), groundPos, m_RockVAOs);
 
 	re.GLSL().RockRingworldShader().Deselect();
 

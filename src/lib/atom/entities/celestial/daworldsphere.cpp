@@ -6,6 +6,8 @@
 
 #include "daworldsphere.h"
 //
+#include "auatomrenderinfo.h"
+#include "augleffects.h"
 #include "auglobal.h"
 #include "aunoise.h"
 #include "auParticleSystem.h"
@@ -39,6 +41,42 @@ DaWorldSphere::DaWorldSphere(const DaWorldSphere& c) : DaWorldLL(c)
 {
 	m_AxialTilt = c.m_AxialTilt;
 	m_RotationAngleOffset = c.m_RotationAngleOffset;
+}
+
+void DaWorldSphere::DeleteDeviceObjects(AuAtomRenderInfo& ari)
+{
+	DaWorldLL::DeleteDeviceObjects(ari);
+	if(m_OrbitRingVAO.VAO())
+		m_OrbitRingVAO.DeleteGL();
+	m_OrbitRingSegments = 0;
+}
+
+void DaWorldSphere::DrawOrbitRing(AuGLEffects& re, AuGLVAO& vao, AuPoint& cachedStart, AuPoint& cachedPole,
+		int& cachedSegments, const AuPoint& start, const AuPoint& poleVec, int segments)
+{
+	if(!vao.VAO() || cachedSegments != segments || cachedStart != start || cachedPole != poleVec)
+	{
+		AuPointArray verts;
+		verts.append(start + poleVec);
+		verts.MakeCircle(AuPoint(0,0), start, segments);
+		verts.append(verts[1]);
+		verts.append(start - poleVec);
+		vao.UpdateForLines(re, verts, true, GL_DYNAMIC_DRAW);
+		cachedStart = start;
+		cachedPole = poleVec;
+		cachedSegments = segments;
+	}
+	if(vao.VAO())
+	{
+		vao.SelectGL();
+		vao.DrawGL(GL_LINE_STRIP);
+		vao.DeselectGL();
+	}
+}
+
+void DaWorldSphere::RenderOrbitRing(AuGLEffects& re, const AuPoint& start, const AuPoint& poleVec, int segments)
+{
+	DrawOrbitRing(re, m_OrbitRingVAO, m_OrbitRingStart, m_OrbitRingPole, m_OrbitRingSegments, start, poleVec, segments);
 }
 
 void DaWorldSphere::ActivateHengeContaining(const AuPoint& loc)

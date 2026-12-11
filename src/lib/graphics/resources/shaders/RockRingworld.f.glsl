@@ -292,7 +292,8 @@ void computePointLight(PointLight light,
 vec3 computeLighting(LightSources light,
 			float shininess,
 			vec3 P,
-			vec3 N)
+			vec3 N,
+			vec3 cityLight)
 {
 	vec3 diffuseLight = vec3(0,0,0);
 	vec3 diffuseSum = vec3(0,0,0);
@@ -347,7 +348,8 @@ vec3 computeLighting(LightSources light,
 		}
 	}
 
-	vec3 ambient = mix(light.ambient * .15, light.ambient, (dot(N, light.ambientUp) + 1.)/2.);
+	vec3 amb = light.ambient + cityLight;
+	vec3 ambient = mix(amb * .15, amb, (dot(N, light.ambientUp) + 1.)/2.);
 
 	vec3 color = ambient + diffuseSum + specularSum;
 
@@ -366,6 +368,8 @@ in vec4									vertLitScale;
 in float								vertLitShininess;
 in vec3									vertLitP;
 in vec3									vertLitN;
+flat in vec3							vertGlow;
+flat in vec3							vertCityLight;
 #else
 in vec4									vertColor;				// Incoming fragment color interpolated from the vertex color.
 #endif
@@ -380,8 +384,8 @@ void main()
 	if(fragColor.a * vertLitScale.a < .15)
 		discard;
 
-	vec4 vertColor = vec4(computeLighting(light, vertLitShininess, vertLitP, normalize(vertLitN)), 1) * vertLitScale;
-	vertColor.rgb = min(vertColor.rgb+glowAlpha.rgb, vec3(1.5, 1.5, 1.5));
+	vec4 vertColor = vec4(computeLighting(light, vertLitShininess, vertLitP, normalize(vertLitN), vertCityLight), 1) * vertLitScale;
+	vertColor.rgb = min(vertColor.rgb+vertGlow, vec3(1.5, 1.5, 1.5));
 	fragColor *= vertColor;
 #else
 	fragColor = texture(tex, vertTexCoordFog.xy) * vertColor;

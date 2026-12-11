@@ -146,18 +146,9 @@ void AuGLSLHoldSource(bool hold)
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
-void AuGLVAO::CreateForLines(AuOpenGLFunctions& GLf, const AuPointArray& verts, bool closeBoundary, GLenum usage)
+static void PackLineVertices(const AuPointArray& verts, bool closeBoundary, QVector<GLfloat>& position, int& vertices)
 {
-	if(verts.isEmpty())
-		return;
-
-	if(VAO())
-		return;
-
-	m_GLf = &GLf;
-
-	// Store count of vertices in the vertex array object.
-	int vertices = verts.count();
+	vertices = verts.count();
 	if(closeBoundary)
 	{
 		// Caller wants the boundary closed.
@@ -169,7 +160,7 @@ void AuGLVAO::CreateForLines(AuOpenGLFunctions& GLf, const AuPointArray& verts, 
 
 	// Copy vertices into gl array buffer.
 	// This array buffer corresponds literally to the 'in vec4 position' variable in the vertex shader.
-	GLfloat* position = new GLfloat[vertices*4];
+	position.resize(vertices*4);
 
 	unsigned int pidx = 0;
 	for(AuPointArray::const_iterator ti = verts.constBegin(); ti != verts.constEnd(); ti++)
@@ -187,6 +178,21 @@ void AuGLVAO::CreateForLines(AuOpenGLFunctions& GLf, const AuPointArray& verts, 
 		position[pidx++] = (float)verts.first().z;
 		position[pidx++] = (float)1;
 	}
+}
+
+void AuGLVAO::CreateForLines(AuOpenGLFunctions& GLf, const AuPointArray& verts, bool closeBoundary, GLenum usage)
+{
+	if(verts.isEmpty())
+		return;
+
+	if(VAO())
+		return;
+
+	m_GLf = &GLf;
+
+	QVector<GLfloat> position;
+	int vertices = 0;
+	PackLineVertices(verts, closeBoundary, position, vertices);
 
 	// Generate vertex array object with a buffer for each array.
 	CreateGL(GLf, vertices, 1);
@@ -195,17 +201,43 @@ void AuGLVAO::CreateForLines(AuOpenGLFunctions& GLf, const AuPointArray& verts, 
 
 	// bind buffer for positions and copy data into buffer.
 	GLf.glBindBuffer(GL_ARRAY_BUFFER, Buffer(0));
-	GLf.glBufferData(GL_ARRAY_BUFFER, pidx*sizeof(GLfloat), position, usage);
+	GLf.glBufferData(GL_ARRAY_BUFFER, position.size()*sizeof(GLfloat), position.constData(), usage);
 	if(usage == GL_STATIC_DRAW)
-		SetBounds(position, vertices, 4);
+		SetBounds(position.constData(), vertices, 4);
 	GLf.glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, 0);		// Describe the data in the buffer.
 
 	GLf.glBindBuffer(GL_ARRAY_BUFFER, 0);
 
 	DeselectGL();
+}
 
-	// OpenGL has the data now. I can discard my local buffers.
-	delete [] position;
+void AuGLVAO::UpdateForLines(AuOpenGLFunctions& GLf, const AuPointArray& verts, bool closeBoundary, GLenum usage)
+{
+	if(verts.isEmpty())
+		return;
+
+	if(!VAO())
+	{
+		CreateForLines(GLf, verts, closeBoundary, usage);
+		return;
+	}
+
+	QVector<GLfloat> position;
+	int vertices = 0;
+	PackLineVertices(verts, closeBoundary, position, vertices);
+
+	const GLsizeiptr bytes = GLsizeiptr(position.size()) * sizeof(GLfloat);
+	GLf.glBindBuffer(GL_ARRAY_BUFFER, Buffer(0));
+	if(GLuint(vertices) == m_Vertices)
+		GLf.glBufferSubData(GL_ARRAY_BUFFER, 0, bytes, position.constData());
+	else
+	{
+		GLf.glBufferData(GL_ARRAY_BUFFER, bytes, position.constData(), usage);
+		SetVertexCount(GLuint(vertices));
+	}
+	if(usage == GL_STATIC_DRAW)
+		SetBounds(position.constData(), vertices, 4);
+	GLf.glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
 
 void AuGLVAO::CreateForSprites(AuOpenGLFunctions& GLf, const QList<AuPointAlpha>& verts, GLenum usage)
@@ -7465,6 +7497,13 @@ void AuGLSLAquaticFloraRingworld::Select(const AuMatrix4x4& projection, const Au
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
+void AuGLSLRockProgram::InitRockInstances()
+{
+	m_InstanceBase = GetUniformLoc("instanceBase");
+	m_GLf->glUniform1i(GetUniformLoc("instances"), AuGLSL::InstanceUnit);
+	SetInstanceBase(-1);
+}
+
 void AuGLSLRock::Build(AuOpenGLFunctions& GLf, const AuGLSLProgramOpt& opt)
 {
 	AuGLSLProgram::Build(GLf, opt);
@@ -7552,6 +7591,7 @@ void AuGLSLRock::Build(AuOpenGLFunctions& GLf, const AuGLSLProgramOpt& opt)
 		m_lightCosInnerCone[light] = GetUniformLoc(QString("light.light[%1].cosInnerCone").arg(light));
 		m_lightDirection[light] = GetUniformLoc(QString("light.light[%1].direction").arg(light));
 	}
+	InitRockInstances();
 }
 
 void AuGLSLRock::Select(const AuMatrix4x4& projection, const AuGLEffects& re)
@@ -7680,6 +7720,7 @@ void AuGLSLRockRingworld::Build(AuOpenGLFunctions& GLf, const AuGLSLProgramOpt& 
 		m_lightCosInnerCone[light] = GetUniformLoc(QString("light.light[%1].cosInnerCone").arg(light));
 		m_lightDirection[light] = GetUniformLoc(QString("light.light[%1].direction").arg(light));
 	}
+	InitRockInstances();
 }
 
 void AuGLSLRockRingworld::Select(const AuMatrix4x4& projection, const AuGLEffects& re)

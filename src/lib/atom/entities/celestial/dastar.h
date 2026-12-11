@@ -100,6 +100,10 @@ private:
 	mutable float						m_NeutronStarOutput;
 	PsWeaponEffect*						m_PSStargateBeam;		// Beam effect from cooling towers to the sun.
 	AuGLVAO								m_SolarDisk;			// Vertex array object of the solar disk.
+	AuGLVAO								m_OrbitRingVAO;
+	AuPoint								m_OrbitRingStart;
+	AuPoint								m_OrbitRingPole;
+	int									m_OrbitRingSegments = 0;
 	AuPoint								m_SphereRot;			// Rotation of black hole and neutron star effects.
 	GLuint								m_TexCorona[4];			// Cloudy corona sprite textures.
 	GLuint								m_TexLightning;			// Lightning texture.

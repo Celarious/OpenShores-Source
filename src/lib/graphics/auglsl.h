@@ -267,6 +267,9 @@ public:
 	// DOES NOTHING if this VAO has already been created or if 'verts' is empty.
 	void CreateForLines(AuOpenGLFunctions& GLf, const AuPointArray& verts, bool closeBoundary, GLenum usage);
 
+	// Creates or updates this line VAO in place, avoiding per-frame VAO/VBO reallocation.
+	void UpdateForLines(AuOpenGLFunctions& GLf, const AuPointArray& verts, bool closeBoundary, GLenum usage);
+
 	// Creates this vertex array object from a list of generic triangles.
 	// The target shader for this VAO is 'Model'.
 	// An OpenGL context must be current when this function is called.
@@ -7315,9 +7318,22 @@ public:
 };
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
+// AuGLSLRockProgram adds texture-buffer instancing shared by globe and ringworld rock shaders.
+class AUGL_DLL AuGLSLRockProgram : public AuGLSLProgram
+{
+	GLint								m_InstanceBase = -1;
+
+protected:
+	void InitRockInstances();
+
+public:
+	// A negative base selects the individual rock uniforms.
+	void SetInstanceBase(int base) const { m_GLf->glUniform1i(m_InstanceBase, base); }
+};
+
 // AuGLSLRock shader is used for rendering rocks.
 
-class AUGL_DLL AuGLSLRock : public AuGLSLProgram
+class AUGL_DLL AuGLSLRock : public AuGLSLRockProgram
 {
 	bool								m_LightsValid;			// True while this shader's lights are in sync with AuGLEffects.
 	AuMatrix4x4							m_Projection;			// Current projection matrix set.
@@ -7554,7 +7570,7 @@ public:
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // AuGLSLRockRingworld shader is used for rendering rocks.
 
-class AUGL_DLL AuGLSLRockRingworld : public AuGLSLProgram
+class AUGL_DLL AuGLSLRockRingworld : public AuGLSLRockProgram
 {
 	bool								m_LightsValid;			// True while this shader's lights are in sync with AuGLEffects.
 	AuMatrix4x4							m_Projection;			// Current projection matrix set.
